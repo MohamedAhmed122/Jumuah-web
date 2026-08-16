@@ -1,5 +1,6 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import { z } from "zod";
 import { AdminUser } from "../models/AdminUser.js";
 import { Announcement } from "../models/Announcement.js";
@@ -38,6 +39,7 @@ const pageQuery = z.object({
 
 const mosqueSchema = z.object({
   name: z.string().min(1),
+  city: z.string().trim().min(1),
   address: z.string().min(1),
   phone: z.string().optional().or(z.literal("")),
   hours: z.string().optional().or(z.literal("")),
@@ -327,6 +329,203 @@ const quizSchema = z.object({
   category: z.enum(["aqeedah", "fiqh", "seerah", "quran", "hadith"]),
   isActive: z.boolean().default(true)
 });
+
+const individualImportTypeSchema = z.enum([
+  "mosques", "prayer-times", "iqama-times", "jummah-times", "announcements", "events", "notifications", "halal-places", "quiz-questions"
+]);
+const importTypeSchema = z.union([individualImportTypeSchema, z.literal("all")]);
+const importRowSchema = z.record(z.string(), z.unknown());
+
+function importText(row: Record<string, unknown>, key: string) {
+  const value = row[key];
+  return value == null ? "" : String(value).trim();
+}
+
+function importOptionalNumber(row: Record<string, unknown>, key: string) {
+  const value = importText(row, key);
+  return value === "" ? undefined : Number(value);
+}
+
+function importBoolean(row: Record<string, unknown>, key: string, fallback: boolean) {
+  const value = importText(row, key).toLowerCase();
+  if (!value) return fallback;
+  if (["true", "1", "yes", "y"].includes(value)) return true;
+  if (["false", "0", "no", "n"].includes(value)) return false;
+  return row[key];
+}
+
+function importList(row: Record<string, unknown>, key: string) {
+  return importText(row, key).split("|").map((value) => value.trim()).filter(Boolean);
+}
+
+function importCity(row: Record<string, unknown>) {
+  const city = importText(row, "city");
+  if (city) return city;
+  const address = importText(row, "address").toLocaleLowerCase();
+  const knownCities = ["Vilnius", "Kaunas", "Klaipėda", "Šiauliai", "Panevėžys", "Alytus", "Marijampolė"];
+  return knownCities.find((name) => address.includes(name.toLocaleLowerCase())) ?? "Unknown";
+}
+
+function importRequiredMosque(
+  row: Record<string, unknown>,
+  key: string,
+  mosquesByName: Map<string, string>
+) {
+  const name = importText(row, key);
+  const id = mosquesByName.get(name.toLocaleLowerCase());
+  if (!id) throw new Error(`${key}: Mosque "${name}" was not found`);
+  return id;
+}
+
+function importMosqueIds(row: Record<string, unknown>, mosquesByName: Map<string, string>) {
+  const names = importList(row, "mosqueNames");
+  if (!names.length) throw new Error("mosqueNames: Enter at least one mosque name");
+  return names.map((name) => {
+    const id = mosquesByName.get(name.toLocaleLowerCase());
+    if (!id) throw new Error(`mosqueNames: Mosque "${name}" was not found`);
+    return id;
+  });
+}
+
+function parseImportRow(
+  type: z.infer<typeof individualImportTypeSchema>,
+  row: Record<string, unknown>,
+  mosquesByName: Map<string, string>
+) {
+  if (type === "mosques") {
+    return mosqueSchema.parse({
+      name: importText(row, "name"),
+      city: importCity(row),
+      address: importText(row, "address"),
+      phone: importText(row, "phone"),
+      hours: importText(row, "hours"),
+      image: importText(row, "image"),
+      descriptionHtml: importText(row, "descriptionHtml"),
+      lat: importText(row, "lat"),
+      lng: importText(row, "lng"),
+      sortOrder: importOptionalNumber(row, "sortOrder"),
+      isActive: importBoolean(row, "isActive", true)
+    });
+  }
+  if (type === "halal-places") {
+    return halalPlaceSchema.parse({
+      name: importText(row, "name"),
+      category: importText(row, "category"),
+      foodCategories: importList(row, "foodCategories"),
+      averageMealCost: importOptionalNumber(row, "averageMealCost"),
+      promoCode: importText(row, "promoCode"),
+      discountPercent: importOptionalNumber(row, "discountPercent"),
+      address: importText(row, "address"),
+      phone: importText(row, "phone"),
+      hours: importText(row, "hours"),
+      image: importText(row, "image"),
+      descriptionHtml: {
+        en: importText(row, "descriptionHtml_en"),
+        ru: importText(row, "descriptionHtml_ru"),
+        lt: importText(row, "descriptionHtml_lt")
+      },
+      lat: importText(row, "lat"),
+      lng: importText(row, "lng"),
+      country: importText(row, "country") || "Lithuania",
+      city: importText(row, "city"),
+      sortOrder: importOptionalNumber(row, "sortOrder"),
+      isActive: importBoolean(row, "isActive", true)
+    });
+  }
+  if (type === "iqama-times") {
+    const mosqueId = importRequiredMosque(row, "mosqueName", mosquesByName);
+    const settings = iqamaSettingsSchema.parse({
+      iqamaOffsets: Object.fromEntries(prayerKeys.map((key) => [key, importText(row, `${key}Offset`)])),
+      iqamaTimes: Object.fromEntries(prayerKeys.map((key) => [key, importText(row, `${key}Time`)]))
+    });
+    return { mosqueId, ...settings };
+  }
+  if (type === "prayer-times") {
+    return prayerTimeSchema.parse({
+      mosqueId: importRequiredMosque(row, "mosqueName", mosquesByName),
+      date: importText(row, "date"),
+      times: Object.fromEntries(prayerKeys.map((key) => [key, importText(row, key)]))
+    });
+  }
+  if (type === "jummah-times") {
+    return {
+      mosqueId: importRequiredMosque(row, "mosqueName", mosquesByName),
+      jummahSchedule: jummahScheduleSchema.parse({
+        allFridays: importBoolean(row, "allFridays", true),
+        startDate: importText(row, "startDate"),
+        endDate: importText(row, "endDate"),
+        times: importList(row, "times")
+      })
+    };
+  }
+  if (type === "announcements" || type === "events") {
+    const locationType = importText(row, "locationType");
+    const common = {
+      title: { en: importText(row, "title_en"), ru: importText(row, "title_ru"), lt: importText(row, "title_lt") },
+      image: importText(row, "image"),
+      descriptionHtml: {
+        en: importText(row, "descriptionHtml_en"),
+        ru: importText(row, "descriptionHtml_ru"),
+        lt: importText(row, "descriptionHtml_lt")
+      },
+      mosqueIds: importMosqueIds(row, mosquesByName),
+      endDate: importText(row, "endDate") || undefined,
+      locationType,
+      locationMosqueId: locationType === "mosque"
+        ? importRequiredMosque(row, "locationMosqueName", mosquesByName)
+        : undefined,
+      outsideLocation: locationType === "outside" ? {
+        address: importText(row, "outsideAddress"),
+        lat: importText(row, "outsideLat"),
+        lng: importText(row, "outsideLng")
+      } : undefined,
+      status: importText(row, "status"),
+      isPinned: importBoolean(row, "isPinned", false)
+    };
+    if (type === "announcements") {
+      return announcementData(announcementSchema.parse({
+        ...common,
+        date: importText(row, "date"),
+        eventDate: importText(row, "eventDate") || undefined,
+        sendPushOnPublish: importBoolean(row, "sendPushOnPublish", false),
+        hideAfterEndDate: importBoolean(row, "hideAfterEndDate", false),
+        deleteAfterEndDate: importBoolean(row, "deleteAfterEndDate", false)
+      }));
+    }
+    return eventData(eventSchema.parse({
+      ...common,
+      eventDate: importText(row, "eventDate"),
+      registrationEnabled: importBoolean(row, "registrationEnabled", true),
+      capacity: importOptionalNumber(row, "capacity")
+    }));
+  }
+  if (type === "notifications") {
+    return notificationData(notificationSchema.parse({
+      title: { en: importText(row, "title_en"), ru: importText(row, "title_ru"), lt: importText(row, "title_lt") },
+      description: { en: importText(row, "description_en"), ru: importText(row, "description_ru"), lt: importText(row, "description_lt") },
+      mosqueIds: importMosqueIds(row, mosquesByName),
+      screen: importText(row, "screen"),
+      startsAt: importText(row, "startsAt") || undefined,
+      endsAt: importText(row, "endsAt") || undefined,
+      isDismissLocked: importBoolean(row, "isDismissLocked", false),
+      repeatEnabled: importBoolean(row, "repeatEnabled", false),
+      repeatDays: importList(row, "repeatDays").map((day) => day.toLowerCase()),
+      repeatTime: importText(row, "repeatTime"),
+      isActive: importBoolean(row, "isActive", true)
+    }));
+  }
+  return quizSchema.parse({
+    question: { en: importText(row, "question_en"), ru: importText(row, "question_ru") },
+    options: {
+      en: [1, 2, 3, 4].map((index) => importText(row, `option${index}_en`)),
+      ru: [1, 2, 3, 4].map((index) => importText(row, `option${index}_ru`))
+    },
+    correctIndex: importText(row, "correctIndex"),
+    explanation: { en: importText(row, "explanation_en"), ru: importText(row, "explanation_ru") },
+    category: importText(row, "category"),
+    isActive: importBoolean(row, "isActive", true)
+  });
+}
 
 async function paged(model: any, filter: Record<string, unknown>, req: AdminRequest, sort: Record<string, 1 | -1> = { createdAt: -1 }, omit: string[] = []) {
   const query = pageQuery.parse(req.query);
@@ -696,6 +895,97 @@ adminRouter.post("/quiz-questions/import", asyncHandler(async (req, res) => {
   const body = z.object({ items: z.array(quizSchema) }).parse(req.body);
   const items = await QuizQuestion.insertMany(body.items);
   res.status(201).json({ created: items.length });
+}));
+
+adminRouter.post("/import", asyncHandler(async (req, res) => {
+  const body = z.object({
+    type: importTypeSchema,
+    rows: z.array(importRowSchema).min(1).max(2_000)
+  }).parse(req.body);
+
+  const mosques = await Mosque.find({}).select("_id name");
+  const mosquesByName = new Map(mosques.map((mosque) => [mosque.name.toLocaleLowerCase(), String(mosque._id)]));
+  const isCombinedImport = body.type === "all" || body.rows.some((row) => importText(row, "dataType") !== "");
+  if (isCombinedImport) {
+    for (const row of body.rows) {
+      if (importText(row, "dataType") !== "mosques") continue;
+      const name = importText(row, "name");
+      if (name && !mosquesByName.has(name.toLocaleLowerCase())) {
+        mosquesByName.set(name.toLocaleLowerCase(), String(new mongoose.Types.ObjectId()));
+      }
+    }
+  }
+  const parsed: Array<{ type: z.infer<typeof individualImportTypeSchema>; item: unknown }> = [];
+  const errors: Array<{ row: number; message: string }> = [];
+  body.rows.forEach((row, index) => {
+    try {
+      const rowType = isCombinedImport
+        ? individualImportTypeSchema.parse(importText(row, "dataType"))
+        : individualImportTypeSchema.parse(body.type);
+      parsed.push({ type: rowType, item: parseImportRow(rowType, row, mosquesByName) });
+    } catch (error) {
+      const message = error instanceof z.ZodError
+        ? error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")
+        : error instanceof Error ? error.message : "Invalid row";
+      errors.push({ row: index + 2, message });
+    }
+  });
+  if (errors.length) return res.status(400).json({ message: "CSV validation failed", errors });
+
+  let created = 0;
+  let updated = 0;
+  let unchanged = 0;
+  parsed.sort((a, b) => Number(b.type === "mosques") - Number(a.type === "mosques"));
+  for (const entry of parsed) {
+    const type = entry.type;
+    const item = entry.item as Record<string, unknown>;
+    if (type === "iqama-times" || type === "jummah-times") {
+      const { mosqueId, ...settings } = item;
+      const result = await Mosque.updateOne({ _id: mosqueId }, { $set: settings }, { runValidators: true });
+      if (result.modifiedCount) updated += 1;
+      else unchanged += 1;
+      continue;
+    }
+    if (type === "prayer-times") {
+      const result = await MosquePrayerTime.updateOne(
+        { mosqueId: item.mosqueId, date: item.date },
+        { $set: { times: item.times } },
+        { upsert: true, runValidators: true }
+      );
+      if (result.upsertedCount) created += 1;
+      else if (result.modifiedCount) updated += 1;
+      else unchanged += 1;
+      continue;
+    }
+    const filter = type === "quiz-questions"
+      ? { "question.en": (item.question as { en: string }).en }
+      : type === "announcements"
+        ? { "title.en": (item.title as { en: string }).en, date: item.date }
+        : type === "events"
+          ? { "title.en": (item.title as { en: string }).en, eventDate: item.eventDate }
+          : type === "notifications"
+            ? { "title.en": (item.title as { en: string }).en, startsAt: item.startsAt }
+      : { name: item.name, address: item.address };
+    const result = type === "mosques"
+      ? await Mosque.updateOne(
+          filter,
+          { $set: item, $setOnInsert: { _id: mosquesByName.get(String(item.name).toLocaleLowerCase()) } },
+          { upsert: true, runValidators: true }
+        )
+      : type === "halal-places"
+        ? await HalalPlace.updateOne(filter, { $set: item }, { upsert: true, runValidators: true })
+        : type === "announcements"
+          ? await Announcement.updateOne(filter, { $set: item }, { upsert: true, runValidators: true })
+          : type === "events"
+            ? await Event.updateOne(filter, { $set: item }, { upsert: true, runValidators: true })
+            : type === "notifications"
+              ? await Notification.updateOne(filter, { $set: item }, { upsert: true, runValidators: true })
+              : await QuizQuestion.updateOne(filter, { $set: item }, { upsert: true, runValidators: true });
+    if (result.upsertedCount) created += 1;
+    else if (result.modifiedCount) updated += 1;
+    else unchanged += 1;
+  }
+  res.status(created ? 201 : 200).json({ created, updated, unchanged, total: parsed.length });
 }));
 
 adminRouter.get("/push-registrations", asyncHandler(async (req, res) => {

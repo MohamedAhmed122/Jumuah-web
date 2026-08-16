@@ -14,6 +14,7 @@ import AnnouncementsPage from "./pages/AnnouncementsPage";
 import EventsPage from "./pages/EventsPage";
 import NotificationsPage from "./pages/NotificationsPage";
 import PushRegistrationsPage from "./pages/PushRegistrationsPage";
+import ImportPage from "./pages/ImportPage";
 
 const theme = createTheme({
   palette: {
@@ -56,6 +57,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             <Route path="notifications" element={<NotificationsPage />} />
             <Route path="quiz-questions" element={<ResourcePage resource="quiz-questions" />} />
             <Route path="push-registrations" element={<PushRegistrationsPage />} />
+            <Route path="import" element={<ImportPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

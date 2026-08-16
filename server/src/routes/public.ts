@@ -15,6 +15,7 @@ import { asyncHandler, HttpError } from "../utils/http.js";
 import { dateOnlySchema, langSchema, normalizeLang, objectIdSchema } from "../utils/validation.js";
 import { toJson, toJsonList } from "../utils/serialize.js";
 import { removeExpiredAnnouncements } from "../services/announcementMaintenance.js";
+import { communityFeedQuerySchema, communityMosqueFilter, exactCaseInsensitiveRegex } from "../utils/community.js";
 
 export const publicRouter = Router();
 
@@ -22,7 +23,7 @@ type Lang = "en" | "ru" | "lt";
 type LocalizedStringLike = string | Partial<Record<Lang, string>>;
 type LocalizedOptionsLike = string[] | Partial<Record<Lang, string[]>>;
 
-function localizedText(value: LocalizedStringLike | undefined, lang: Lang) {
+export function localizedText(value: LocalizedStringLike | undefined, lang: Lang) {
   if (!value) return "";
   if (typeof value === "string") return value;
   return value[lang] || value.en || "";
@@ -34,7 +35,7 @@ function localizedOptions(value: LocalizedOptionsLike | undefined, lang: Lang) {
   return value[lang] || value.en || [];
 }
 
-function serializeAnnouncement(doc: unknown, lang: Lang) {
+export function serializeAnnouncement(doc: unknown, lang: Lang) {
   const item = toJson(doc) as Record<string, unknown>;
   return {
     ...item,
@@ -74,7 +75,7 @@ function serializeNotification(doc: unknown, lang: Lang) {
   };
 }
 
-async function serializeEvent(doc: unknown, lang: Lang, deviceId?: string) {
+export async function serializeEvent(doc: unknown, lang: Lang, deviceId?: string) {
   const item = toJson(doc) as Record<string, unknown>;
   const eventId = String(item.id);
   const [attendeeCount, attendance] = await Promise.all([
@@ -100,8 +101,11 @@ publicRouter.get("/health", (_req, res) => {
   res.json({ ok: true, service: "jumuah-api" });
 });
 
-publicRouter.get("/locations/mosques", asyncHandler(async (_req, res) => {
-  const mosques = await Mosque.find({ isActive: true }).sort({ sortOrder: 1, name: 1 });
+publicRouter.get("/locations/mosques", asyncHandler(async (req, res) => {
+  const query = z.object({ city: z.string().trim().min(1).optional(), lang: langSchema.optional() }).parse(req.query);
+  const filter: Record<string, unknown> = { isActive: true };
+  if (query.city) filter.city = exactCaseInsensitiveRegex(query.city);
+  const mosques = await Mosque.find(filter).sort({ sortOrder: 1, name: 1 });
   res.json(toJsonList(mosques));
 }));
 
@@ -141,13 +145,13 @@ publicRouter.get("/locations/halal/categories", asyncHandler(async (_req, res) =
 }));
 
 publicRouter.get("/community/announcements", asyncHandler(async (req, res) => {
-  const query = z.object({ mosqueId: objectIdSchema, lang: langSchema.optional() }).parse(req.query);
+  const query = communityFeedQuerySchema.parse(req.query);
   const lang = normalizeLang(query.lang);
   const now = new Date();
   await removeExpiredAnnouncements();
   const announcements = await Announcement.find({
     status: "published",
-    mosqueIds: query.mosqueId,
+    mosqueIds: communityMosqueFilter(query.mosqueIds),
     $or: [
       { hideAfterEndDate: { $ne: true } },
       { endDate: { $gt: now } },
@@ -177,15 +181,11 @@ publicRouter.get("/community/announcements/:id", asyncHandler(async (req, res) =
 }));
 
 publicRouter.get("/community/events", asyncHandler(async (req, res) => {
-  const query = z.object({
-    mosqueId: objectIdSchema,
-    lang: langSchema.optional(),
-    deviceId: z.string().min(1).optional()
-  }).parse(req.query);
+  const query = communityFeedQuerySchema.parse(req.query);
   const now = new Date();
   const events = await Event.find({
     status: "published",
-    mosqueIds: query.mosqueId,
+    mosqueIds: communityMosqueFilter(query.mosqueIds),
     $or: [
       { endDate: { $gt: now } },
       { endDate: { $exists: false }, eventDate: { $gte: now } }

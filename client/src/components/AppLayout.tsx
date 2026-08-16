@@ -12,7 +12,8 @@ const navItems = [
   ["Halal Places", "/halal-places"],
   ["Events", "/events"],
   ["Quiz Questions", "/quiz-questions"],
-  ["Push Registrations", "/push-registrations"]
+  ["Push Registrations", "/push-registrations"],
+  ["Import", "/import"]
 ];
 
 const drawerWidth = 248;

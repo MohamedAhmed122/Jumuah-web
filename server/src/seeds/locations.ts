@@ -7,6 +7,7 @@ await connectDb();
 await Mosque.updateOne(
   { name: "Vilnius Mosque" },
   {
+    $set: { city: "Vilnius" },
     $setOnInsert: {
       name: "Vilnius Mosque",
       address: "Example street 1, Vilnius",

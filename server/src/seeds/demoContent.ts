@@ -23,7 +23,9 @@ function seedImage(filename: string) {
   return `${env.publicUrl.replace(/\/$/, "")}/uploads/${targetName}`;
 }
 
-const demoCalendarStart = new Date(2026, 6, 27);
+const demoCalendarStart = new Date();
+demoCalendarStart.setDate(demoCalendarStart.getDate() + 1);
+demoCalendarStart.setHours(0, 0, 0, 0);
 
 function futureDate(days: number, hour = 18) {
   const date = new Date(demoCalendarStart);
@@ -40,6 +42,7 @@ await connectDb();
 const mosqueSeeds = [
   {
     name: "Demo • Vilnius Islamic Centre",
+    city: "Vilnius",
     address: "Konstitucijos pr. 00, Vilnius",
     phone: "+370 600 11001",
     hours: "08:00-22:00",
@@ -54,6 +57,7 @@ const mosqueSeeds = [
   },
   {
     name: "Demo • Kaunas Muslim Community Centre",
+    city: "Kaunas",
     address: "Laisvės al. 00, Kaunas",
     phone: "+370 600 11002",
     hours: "08:30-21:30",
@@ -68,6 +72,7 @@ const mosqueSeeds = [
   },
   {
     name: "Demo • Klaipėda Prayer House",
+    city: "Klaipėda",
     address: "Taikos pr. 00, Klaipėda",
     phone: "+370 600 11003",
     hours: "09:00-21:00",
@@ -82,6 +87,7 @@ const mosqueSeeds = [
   },
   {
     name: "Demo • Šiauliai Islamic Community Hall",
+    city: "Šiauliai",
     address: "Vilniaus g. 00, Šiauliai",
     phone: "+370 600 11004",
     hours: "09:00-21:00",
@@ -96,6 +102,7 @@ const mosqueSeeds = [
   },
   {
     name: "Demo • Panevėžys Muslim Centre",
+    city: "Panevėžys",
     address: "Respublikos g. 00, Panevėžys",
     phone: "+370 600 11005",
     hours: "09:00-21:30",
@@ -121,6 +128,10 @@ const mosqueId = (name: string) => {
   if (!mosque) throw new Error(`Seed mosque was not created: ${name}`);
   return mosque._id;
 };
+
+const islamoCentras = await Mosque.findOne({ name: /^islamo centras$/i })
+  ?? mosqueByName.get(mosqueSeeds[0].name);
+if (!islamoCentras) throw new Error("Islamo centras or the demo Vilnius Islamic Centre was not found");
 
 const vilnius = mosqueSeeds[0].name;
 const kaunas = mosqueSeeds[1].name;
@@ -412,6 +423,50 @@ for (const [titleEn, titleRu, titleLt, descEn, descRu, descLt, imageFile, days, 
   }
 }
 
+const sharedCommunityEventSeeds = [
+  ["Shared community breakfast", "Общий завтрак общины", "Bendri bendruomenės pusryčiai", "Families from both communities are invited for breakfast and introductions.", "Семьи из обеих общин приглашаются на завтрак и знакомство.", "Abiejų bendruomenių šeimos kviečiamos pusryčių ir susipažinti.", "muslims2.jpg", 12, 10, 2, 80],
+  ["Quran recitation exchange", "Встреча по чтению Корана", "Korano skaitymo mainai", "Reciters and learners from both cities will practise together in welcoming groups.", "Чтецы и ученики из обоих городов будут практиковаться вместе.", "Abiejų miestų skaitovai ir mokiniai praktikuosis draugiškose grupėse.", "Quran2.jpg", 13, 17, 2, 50],
+  ["Youth leadership workshop", "Семинар по лидерству для молодёжи", "Jaunimo lyderystės dirbtuvės", "A practical workshop on service, teamwork and planning community projects.", "Практический семинар о служении, командной работе и проектах общины.", "Praktinės dirbtuvės apie tarnystę, komandinį darbą ir bendruomenės projektus.", "muslims1.jpg", 14, 15, 3, 40],
+  ["Sisters wellbeing afternoon", "Встреча сестёр о благополучии", "Seserų gerovės popietė", "A private afternoon for reflection, conversation and mutual support.", "Закрытая встреча сестёр для размышлений, общения и поддержки.", "Privati popietė seserims, skirta apmąstymams, pokalbiams ir palaikymui.", "Quran1.jpg", 15, 16, 2, 45],
+  ["Family Islamic knowledge quiz", "Семейная исламская викторина", "Šeimų islamo žinių viktorina", "Friendly teams will enjoy an evening of questions, learning and prizes.", "Дружеские команды проведут вечер с вопросами, знаниями и призами.", "Draugiškos komandos praleis vakarą su klausimais, žiniomis ir prizais.", "Mosque20.jpg", 16, 18, 2, 100],
+  ["Newcomer support meetup", "Встреча поддержки новых участников", "Naujokų palaikymo susitikimas", "Meet community volunteers and learn about prayer, classes and local support.", "Познакомьтесь с волонтёрами и узнайте о молитвах, занятиях и поддержке.", "Susipažinkite su savanoriais ir sužinokite apie maldas, pamokas bei pagalbą.", "mosque1.jpg", 17, 18, 1.5, 35],
+  ["Joint charity packing day", "Совместный день упаковки помощи", "Bendra labdaros pakavimo diena", "Volunteers will prepare food and household packages for families in need.", "Волонтёры подготовят продуктовые и бытовые наборы нуждающимся семьям.", "Savanoriai ruoš maisto ir buities paketus stokojančioms šeimoms.", "market2.jpg", 18, 11, 4, 120],
+  ["Imam questions evening", "Вечер вопросов имаму", "Klausimų imamui vakaras", "An open moderated session for practical faith and community questions.", "Открытая встреча с вопросами о вере и жизни общины.", "Atvira moderuojama diskusija praktiniais tikėjimo ir bendruomenės klausimais.", "mosque3.jpg", 19, 19, 1.5, 90],
+  ["Children's stories and crafts", "Истории и творчество для детей", "Vaikų istorijos ir kūryba", "Children will hear inspiring stories and enjoy supervised creative activities.", "Дети услышат вдохновляющие истории и займутся творчеством.", "Vaikai klausysis įkvepiančių istorijų ir dalyvaus kūrybinėse veiklose.", "Quran10.jpg", 20, 11, 2, 35],
+  ["Community sports and picnic", "Спорт и пикник общины", "Bendruomenės sportas ir piknikas", "A relaxed outdoor day with team games, food and activities for all ages.", "День на природе с командными играми, едой и занятиями для всех возрастов.", "Rami diena lauke su komandiniais žaidimais, maistu ir veiklomis visoms amžiaus grupėms.", "muslims1.jpg", 21, 13, 4, 150]
+] as const;
+
+for (const [titleEn, titleRu, titleLt, descEn, descRu, descLt, imageFile, days, hour, duration, capacity] of sharedCommunityEventSeeds) {
+  const event = await Event.findOneAndUpdate(
+    { "title.en": titleEn },
+    {
+      $set: {
+        title: { en: titleEn, ru: titleRu, lt: titleLt },
+        image: seedImage(imageFile),
+        descriptionHtml: { en: `<p>${descEn}</p>`, ru: `<p>${descRu}</p>`, lt: `<p>${descLt}</p>` },
+        mosqueIds: [islamoCentras._id, mosqueId(siauliai)],
+        eventDate: futureDate(days, hour),
+        endDate: futureDate(days, hour + duration),
+        locationType: "mosque",
+        locationMosqueId: islamoCentras._id,
+        status: "published",
+        registrationEnabled: true,
+        capacity,
+        isPinned: days <= 13
+      }
+    },
+    { upsert: true, new: true }
+  );
+
+  for (let index = 1; index <= 10; index += 1) {
+    await EventAttendance.updateOne(
+      { eventId: event._id, deviceId: `demo-shared-${String(days).padStart(2, "0")}-${String(index).padStart(2, "0")}` },
+      { $set: { lang: index % 3 === 0 ? "lt" : index % 2 === 0 ? "ru" : "en", isActive: true, joinedAt: futureDate(days - 1, 12) }, $unset: { cancelledAt: "" } },
+      { upsert: true }
+    );
+  }
+}
+
 const halalSeeds = [
   ["Demo • Amber Grill", "restaurant", "rest1.jpg", "Vilnius", 54.6872, 25.2797, ["Grill", "Kebab", "Middle Eastern"], 18, "AMBER10", 10],
   ["Demo • Bosphorus Table", "restaurant", "rest2.jpg", "Kaunas", 54.8985, 23.9036, ["Turkish", "Shawarma", "Grill"], 16, "TABLE15", 15],
@@ -463,5 +518,5 @@ for (const [name, category, imageFile, city, lat, lng, foodCategories, averageMe
   );
 }
 
-console.log(`Demo content ready: ${mosqueSeeds.length} mosques, ${announcementSeeds.length + vilniusAnnouncementSeeds.length} announcements, ${vilniusEventSeeds.length} events, ${halalSeeds.length} halal places.`);
+console.log(`Demo content ready: ${mosqueSeeds.length} mosques, ${announcementSeeds.length + vilniusAnnouncementSeeds.length} announcements, ${vilniusEventSeeds.length + sharedCommunityEventSeeds.length} events, ${halalSeeds.length} halal places.`);
 await mongoose.disconnect();

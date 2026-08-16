@@ -2,6 +2,7 @@ import mongoose, { Schema } from "mongoose";
 
 export interface MosqueDocument {
   name: string;
+  city: string;
   address: string;
   phone?: string;
   hours?: string;
@@ -81,6 +82,7 @@ const jummahScheduleSchema = new Schema(
 const mosqueSchema = new Schema<MosqueDocument>(
   {
     name: { type: String, required: true, trim: true },
+    city: { type: String, required: true, trim: true, index: true },
     address: { type: String, required: true, trim: true },
     phone: String,
     hours: String,

@@ -231,7 +231,7 @@ Response:
 ### Get Mosques
 
 ```http
-GET /api/locations/mosques?lang=en
+GET /api/locations/mosques?city=Vilnius&lang=en
 ```
 
 Response:
@@ -241,6 +241,7 @@ Response:
   {
     "id": "665f1c2a91f1d8c62bc00001",
     "name": "Vilnius Mosque",
+    "city": "Vilnius",
     "address": "Example street 1, Vilnius",
     "phone": "+37060000000",
     "hours": "09:00-21:00",
@@ -254,6 +255,8 @@ Response:
   }
 ]
 ```
+
+`city` is optional and performs an exact, case-insensitive match. Every mosque response includes its stable `city` string.
 
 ### Get Mosque Prayer Times
 
@@ -315,7 +318,7 @@ Response:
 ### Get Announcements Feed
 
 ```http
-GET /api/community/announcements?lang=en
+GET /api/community/announcements?mosqueIds=665f1c2a91f1d8c62bc00001,665f1c2a91f1d8c62bc00002&lang=en
 ```
 
 Response:
@@ -339,8 +342,12 @@ Response:
 Rules:
 
 - Return only published announcements.
+- `mosqueIds` is a comma-separated list of 1-20 MongoDB ObjectIds. The legacy `mosqueId` query remains supported; do not send both.
+- An item matching more than one requested mosque is returned once.
 - Use `lang` to choose localized `title`, `excerpt`, and `descriptionHtml`.
 - Sort newest first by `date`.
+
+The legacy single-mosque form remains valid: `?mosqueId=:id&lang=en`.
 
 ### Get Announcement By ID
 
