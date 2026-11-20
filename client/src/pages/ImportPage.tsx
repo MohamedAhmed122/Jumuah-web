@@ -51,10 +51,11 @@ const individualTemplates: Record<IndividualImportType, ImportTemplate> = {
     example: ["Friday reminder", "Напоминание о пятнице", "Penktadienio priminimas", "Jumu’ah begins soon", "Джума скоро начнётся", "Penktadienio malda netrukus prasidės", "Example Mosque", "main", "2026-08-01T00:00:00Z", "2026-12-31T23:59:59Z", "false", "true", "friday", "12:00", "true"]
   },
   "halal-places": {
-    label: "Halal places",
-    headers: ["name", "category", "foodCategories", "averageMealCost", "promoCode", "discountPercent", "address", "phone", "hours", "image", "descriptionHtml_en", "descriptionHtml_ru", "descriptionHtml_lt", "lat", "lng", "country", "city", "sortOrder", "isActive"],
-    example: ["Example Restaurant", "restaurant", "Burger|Grill", "15", "WELCOME", "10", "Example street 2, Vilnius", "+37060000000", "10:00-22:00", "https://example.com/place.jpg", "<p>English</p>", "<p>Русский</p>", "<p>Lietuvių</p>", "54.6872", "25.2797", "Lithuania", "Vilnius", "0", "true"]
+    label: "Businesses (halal places & services)",
+    headers: ["name", "categories", "category", "foodCategories", "averageMealCost", "promoCode", "discountPercent", "locationType", "address", "lat", "lng", "serviceCities", "serviceAllLithuania", "phone", "website", "instagram", "facebook", "whatsapp", "hours", "image", "gallery", "descriptionHtml_en", "descriptionHtml_ru", "descriptionHtml_lt", "country", "city", "ownerMosqueName", "sortOrder", "isActive"],
+    example: ["Example Restaurant", "Restaurant", "", "Burger|Grill", "15", "WELCOME", "10", "shop", "Example street 2, Vilnius", "54.6872", "25.2797", "", "false", "+37060000000", "https://example.com", "https://instagram.com/example", "", "+37060000000", "10:00-22:00", "https://example.com/place.jpg", "", "<p>English</p>", "<p>Русский</p>", "<p>Lietuvių</p>", "Lithuania", "Vilnius", "", "0", "true"]
   },
+
   "quiz-questions": {
     label: "Quiz questions",
     headers: ["question_en", "question_ru", "option1_en", "option2_en", "option3_en", "option4_en", "option1_ru", "option2_ru", "option3_ru", "option4_ru", "correctIndex", "explanation_en", "explanation_ru", "category", "isActive"],
