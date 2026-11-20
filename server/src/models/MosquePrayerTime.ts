@@ -8,7 +8,8 @@ export interface MosquePrayerTimeDocument {
     dhuhr: string;
     asr: string;
     maghrib: string;
-    isha: string;
+    /** Omitted on days without a fixed Isha time. */
+    isha?: string;
   };
   createdAt: Date;
   updatedAt: Date;
@@ -23,7 +24,7 @@ const mosquePrayerTimeSchema = new Schema<MosquePrayerTimeDocument>(
       dhuhr: { type: String, required: true },
       asr: { type: String, required: true },
       maghrib: { type: String, required: true },
-      isha: { type: String, required: true }
+      isha: String
     }
   },
   { timestamps: true }

@@ -24,6 +24,9 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err instanceof HttpError) {
     return res.status(err.status).json({ message: err.message, ...(err.code ? { code: err.code } : {}) });
   }
+  if ((err as { code?: unknown } | null)?.code === 11000) {
+    return res.status(409).json({ message: "A record with these unique values already exists", code: "DUPLICATE" });
+  }
   console.error(err);
   return res.status(500).json({ message: "Internal server error" });
 }

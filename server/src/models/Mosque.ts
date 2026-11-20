@@ -1,4 +1,10 @@
 import mongoose, { Schema } from "mongoose";
+import type { LocalizedString } from "./Announcement.js";
+import { weekdays } from "../utils/classSchedule.js";
+import type { OpeningHours } from "../utils/business.js";
+
+export const mosqueFacilities = ["parking", "sisters-area", "wudu", "wheelchair", "library", "kids-area", "funeral-services", "classes"] as const;
+export const khutbahLanguages = ["ar", "lt", "en", "ru", "tr"] as const;
 
 export interface MosqueDocument {
   name: string;
@@ -7,7 +13,17 @@ export interface MosqueDocument {
   phone?: string;
   hours?: string;
   image?: string;
-  descriptionHtml?: string;
+  /** Older records hold one string; new ones hold { en, ru, lt }. */
+  descriptionHtml?: string | LocalizedString;
+  email?: string;
+  website?: string;
+  instagram?: string;
+  facebook?: string;
+  facilities?: Array<(typeof mosqueFacilities)[number]>;
+  khutbahLanguages?: Array<(typeof khutbahLanguages)[number]>;
+  donation?: { iban?: string; recipient?: string; paymentUrl?: string; note?: LocalizedString };
+  /** Weekly opening hours; `hours` keeps the old one-line "HH:mm-HH:mm" derived from it. */
+  openingHours?: OpeningHours;
   lat: number;
   lng: number;
   jumuahTimes?: {
@@ -33,7 +49,11 @@ export interface MosqueDocument {
     startDate?: string;
     endDate?: string;
     times: string[];
+    /** iqamaTimes[i] is the IQama for times[i]. */
+    iqamaTimes?: string[];
   };
+  /** IANA timezone; old records without it are served as Europe/Vilnius. */
+  timezone?: string;
   isActive: boolean;
   sortOrder?: number;
   createdAt: Date;
@@ -74,8 +94,20 @@ const jummahScheduleSchema = new Schema(
         validator: (times: string[]) => times.length >= 1 && times.length <= 3,
         message: "Jummah schedule requires one to three times"
       }
-    }
+    },
+    iqamaTimes: { type: [String], default: undefined }
   },
+  { _id: false }
+);
+
+const dayRangeSchema = new Schema({ open: { type: String, required: true }, close: { type: String, required: true } }, { _id: false });
+const openingHoursSchema = new Schema(
+  Object.fromEntries(weekdays.map((day) => [day, { type: dayRangeSchema, default: undefined }])),
+  { _id: false }
+);
+const localizedNoteSchema = new Schema({ en: String, ru: String, lt: String }, { _id: false });
+const donationSchema = new Schema(
+  { iban: String, recipient: String, paymentUrl: String, note: { type: localizedNoteSchema, default: undefined } },
   { _id: false }
 );
 
@@ -87,7 +119,15 @@ const mosqueSchema = new Schema<MosqueDocument>(
     phone: String,
     hours: String,
     image: String,
-    descriptionHtml: String,
+    descriptionHtml: Schema.Types.Mixed,
+    email: String,
+    website: String,
+    instagram: String,
+    facebook: String,
+    facilities: { type: [{ type: String, enum: mosqueFacilities }], default: undefined },
+    khutbahLanguages: { type: [{ type: String, enum: khutbahLanguages }], default: undefined },
+    donation: { type: donationSchema, default: undefined },
+    openingHours: { type: openingHoursSchema, default: undefined },
     lat: { type: Number, required: true },
     lng: { type: Number, required: true },
     jumuahTimes: {
@@ -97,6 +137,7 @@ const mosqueSchema = new Schema<MosqueDocument>(
     iqamaOffsets: { type: iqamaOffsetsSchema, default: undefined },
     iqamaTimes: { type: iqamaTimesSchema, default: undefined },
     jummahSchedule: { type: jummahScheduleSchema, default: undefined },
+    timezone: { type: String, default: "Europe/Vilnius" },
     isActive: { type: Boolean, default: true, index: true },
     sortOrder: { type: Number, default: 0 }
   },

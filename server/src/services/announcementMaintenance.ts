@@ -9,7 +9,7 @@ export async function removeExpiredAnnouncements() {
 
 async function migrateLegacyAnnouncements() {
   const legacy = await Announcement.collection.find({
-    $or: [{ excerpt: { $exists: true } }, { locationId: { $exists: true } }]
+    locationId: { $exists: true }
   }).toArray();
 
   if (legacy.length) {
@@ -24,7 +24,7 @@ async function migrateLegacyAnnouncements() {
       return {
         updateOne: {
           filter: { _id: announcement._id },
-          update: { ...(Object.keys(set).length ? { $set: set } : {}), $unset: { excerpt: "", locationId: "" } }
+          update: { ...(Object.keys(set).length ? { $set: set } : {}), $unset: { locationId: "" } }
         }
       };
     }));
