@@ -15,9 +15,9 @@ import {
   TextField,
   Typography
 } from "@mui/material";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import ScheduleOutlinedIcon from "@mui/icons-material/ScheduleOutlined";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
+import BackToMosques from "../components/BackToMosques";
 import { api, Paged } from "../api/client";
 
 type Mosque = { id: string; name: string };
@@ -59,10 +59,17 @@ function toInputValues(offsets: SavedOffsets | null, times: SavedTimes | null): 
   ])) as IqamaValues;
 }
 
-export default function IqamaTimesPage() {
+type EmbeddedProps = {
+  /** Inside the mosque page: fixed mosque, no title/picker/back link, never touches the URL. */
+  mosqueId?: string;
+  embedded?: boolean;
+  onSaved?: () => void;
+}
+
+export default function IqamaTimesPage({ mosqueId: fixedMosqueId, embedded = false, onSaved }: EmbeddedProps = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [mosques, setMosques] = useState<Mosque[]>([]);
-  const [mosqueId, setMosqueId] = useState(searchParams.get("mosqueId") ?? "");
+  const [mosqueId, setMosqueId] = useState(fixedMosqueId ?? searchParams.get("mosqueId") ?? "");
   const [iqamaValues, setIqamaValues] = useState<IqamaValues>(structuredClone(emptyValues));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [hasSavedSettings, setHasSavedSettings] = useState(false);
@@ -72,6 +79,7 @@ export default function IqamaTimesPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (embedded) return;
     void api.get<Paged<Mosque>>("/api/admin/mosques", { params: { pageSize: 100 } })
       .then(({ data }) => {
         setMosques(data.items);
@@ -142,6 +150,7 @@ export default function IqamaTimesPage() {
       setIqamaValues(toInputValues(data.iqamaOffsets, data.iqamaTimes));
       setHasSavedSettings(true);
       setMessage("IQama settings saved. They now apply to every day.");
+      onSaved?.();
     } catch (requestError: any) {
       setError(requestError.response?.data?.message ?? "IQama settings could not be saved.");
     } finally {
@@ -151,9 +160,9 @@ export default function IqamaTimesPage() {
 
   return (
     <>
-      <Button component={Link} to="/mosques" startIcon={<ArrowBackOutlinedIcon />} sx={{ mb: 1 }}>
-        Back to mosques
-      </Button>
+      {!embedded && (
+        <>
+      <BackToMosques />
       <Stack direction={{ xs: "column", md: "row" }} alignItems={{ xs: "stretch", md: "flex-end" }} justifyContent="space-between" spacing={2} sx={{ mb: 3 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="h4" sx={{ fontWeight: 700, fontSize: { xs: "2rem", sm: "2.125rem" } }}>IQama Times</Typography>
@@ -174,6 +183,8 @@ export default function IqamaTimesPage() {
           </Select>
         </FormControl>
       </Stack>
+        </>
+      )}
 
       {message && <Alert severity="success" onClose={() => setMessage("")} sx={{ mb: 2 }}>{message}</Alert>}
       {error && <Alert severity="error" onClose={() => setError("")} sx={{ mb: 2 }}>{error}</Alert>}

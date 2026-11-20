@@ -22,7 +22,6 @@ import {
   TextField,
   Typography
 } from "@mui/material";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import CalendarMonthOutlinedIcon from "@mui/icons-material/CalendarMonthOutlined";
 import ChevronLeftOutlinedIcon from "@mui/icons-material/ChevronLeftOutlined";
 import ChevronRightOutlinedIcon from "@mui/icons-material/ChevronRightOutlined";
@@ -30,7 +29,8 @@ import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import DateRangeOutlinedIcon from "@mui/icons-material/DateRangeOutlined";
 import TableRowsOutlinedIcon from "@mui/icons-material/TableRowsOutlined";
 import { readSheet } from "read-excel-file/browser";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
+import BackToMosques from "../components/BackToMosques";
 import { api, Paged } from "../api/client";
 
 type Mosque = { id: string; name: string };
@@ -49,7 +49,7 @@ const prayerLabels: Record<PrayerKey, string> = {
   maghrib: "Maghrib",
   isha: "Isha"
 };
-const timePattern = /^(([01]\d|2[0-3]):[0-5]\d|--:--)$/;
+const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 const weekDays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 function dateRange(from: string, to: string) {
@@ -73,8 +73,10 @@ function validatePrayerItem(item: PrayerTime) {
   const errors: Record<string, string> = {};
   if (!item.date) errors.date = "Date is required";
   for (const key of prayerKeys) {
-    if (!item.times[key]) errors[key] = "Required";
-    else if (!timePattern.test(item.times[key])) errors[key] = "Use HH:mm";
+    // Isha may be empty on days without a fixed Isha time (high-latitude summer).
+    if (!item.times[key]) {
+      if (key !== "isha") errors[key] = "Required";
+    } else if (!timePattern.test(item.times[key])) errors[key] = "Use HH:mm";
   }
   return errors;
 }
@@ -168,7 +170,7 @@ function normalizeTime(value: SpreadsheetCell) {
     return `${String(value.getUTCHours()).padStart(2, "0")}:${String(value.getUTCMinutes()).padStart(2, "0")}`;
   }
   const trimmed = String(value ?? "").trim();
-  if (/^--:--(?::--)?$/.test(trimmed)) return "--:--";
+  if (/^--:--(?::--)?$/.test(trimmed)) return "";
   const match = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (match) return `${match[1].padStart(2, "0")}:${match[2]}`;
   const fraction = Number(trimmed);
@@ -222,11 +224,18 @@ export function prayerItemsFromRows(rows: SpreadsheetCell[][], mosqueId: string)
   return items;
 }
 
-export default function PrayerTimesPage() {
+type EmbeddedProps = {
+  /** Inside the mosque page: fixed mosque, no title/picker/back link, never touches the URL. */
+  mosqueId?: string;
+  embedded?: boolean;
+  onSaved?: () => void;
+}
+
+export default function PrayerTimesPage({ mosqueId: fixedMosqueId, embedded = false, onSaved }: EmbeddedProps = {}) {
   const [searchParams] = useSearchParams();
   const today = new Date().toISOString().slice(0, 10);
   const [mosques, setMosques] = useState<Mosque[]>([]);
-  const [mosqueId, setMosqueId] = useState(searchParams.get("mosqueId") ?? "");
+  const [mosqueId, setMosqueId] = useState(fixedMosqueId ?? searchParams.get("mosqueId") ?? "");
   const [view, setView] = useState<ViewMode>("bulk");
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
@@ -252,6 +261,7 @@ export default function PrayerTimesPage() {
   const selectedRow = rows.find((row) => row.date === selectedDate);
 
   useEffect(() => {
+    if (embedded) return;
     void api.get<Paged<Mosque>>("/api/admin/mosques", { params: { pageSize: 100 } }).then(({ data }) => {
       setMosques(data.items);
       if (!mosqueId && data.items[0]) setMosqueId(data.items[0].id);
@@ -264,7 +274,11 @@ export default function PrayerTimesPage() {
       return;
     }
     const { data } = await api.get<Paged<PrayerTime>>("/api/admin/mosque-prayer-times", { params });
-    setRows(data.items);
+    // Older imports stored "--:--" for a missing time; show those as empty.
+    setRows(data.items.map((row) => ({
+      ...row,
+      times: Object.fromEntries(prayerKeys.map((key) => [key, row.times?.[key] && row.times[key] !== "--:--" ? row.times[key] : ""])) as PrayerTimes
+    })));
   }
 
   useEffect(() => {
@@ -305,6 +319,7 @@ export default function PrayerTimesPage() {
       const payload = items.map(({ date, times }) => ({ date, times }));
       const { data } = await api.post(`/api/admin/mosques/${mosqueId}/prayer-times/import`, { items: payload });
       const unchanged = Number(data.unchanged ?? 0);
+      onSaved?.();
       setMessage(
         `Saved ${data.total} days: ${data.created} created, ${data.updated} updated${unchanged ? `, ${unchanged} unchanged` : ""}.`
       );
@@ -365,6 +380,7 @@ export default function PrayerTimesPage() {
       if (item.id) await api.put(`/api/admin/mosque-prayer-times/${item.id}`, item);
       else await api.post("/api/admin/mosque-prayer-times", item);
       setMessage(`${formatDisplayDate(selectedDate)} prayer times saved.`);
+      onSaved?.();
       await load();
     } catch (requestError: any) {
       setError(requestError.response?.data?.message ?? "Prayer times could not be saved.");
@@ -385,9 +401,9 @@ export default function PrayerTimesPage() {
 
   return (
     <>
-      <Button component={Link} to="/mosques" startIcon={<ArrowBackOutlinedIcon />} sx={{ mb: 1 }}>
-        Back to mosques
-      </Button>
+      {!embedded && (
+        <>
+      <BackToMosques />
       <Stack direction={{ xs: "column", md: "row" }} alignItems={{ xs: "stretch", md: "flex-end" }} justifyContent="space-between" spacing={2} sx={{ mb: 3 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="h4" sx={{ fontWeight: 700, fontSize: { xs: "2rem", sm: "2.125rem" } }}>Mosque Prayer Times</Typography>
@@ -408,6 +424,8 @@ export default function PrayerTimesPage() {
           </Select>
         </FormControl>
       </Stack>
+        </>
+      )}
 
       {message && <Alert severity="success" onClose={() => setMessage("")} sx={{ mb: 2 }}>{message}</Alert>}
       {error && <Alert severity="error" onClose={() => setError("")} sx={{ mb: 2 }}>{error}</Alert>}
@@ -460,7 +478,7 @@ export default function PrayerTimesPage() {
                         value={bulkTimes[date]?.[key] ?? ""}
                         onChange={(event) => updateBulkTime(date, key, event.target.value)}
                         error={Boolean(bulkErrors[date]?.[key])}
-                        helperText={bulkErrors[date]?.[key] ?? " "}
+                        helperText={bulkErrors[date]?.[key] ?? (key === "isha" ? "Empty = no fixed time" : " ")}
                       />
                     </Grid>
                   ))}
@@ -529,7 +547,7 @@ export default function PrayerTimesPage() {
                       {uploadItems.slice(0, 12).map((item) => (
                         <TableRow key={item.date}>
                           <TableCell>{item.date}</TableCell>
-                          {prayerKeys.map((key) => <TableCell key={key}>{item.times[key]}</TableCell>)}
+                          {prayerKeys.map((key) => <TableCell key={key}>{item.times[key] || "—"}</TableCell>)}
                         </TableRow>
                       ))}
                     </TableBody>
@@ -618,7 +636,7 @@ export default function PrayerTimesPage() {
                       setCalendarErrors((current) => ({ ...current, [key]: "" }));
                     }}
                     error={Boolean(calendarErrors[key])}
-                    helperText={calendarErrors[key]}
+                    helperText={calendarErrors[key] || (key === "isha" ? "Leave empty if there is no fixed Isha time" : undefined)}
                   />
                 ))}
                 <Button variant="contained" disabled={!mosqueId} onClick={() => void saveCalendarDate()} sx={{ width: "100%" }}>
