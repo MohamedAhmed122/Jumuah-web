@@ -35,6 +35,7 @@ import ZoomOutOutlinedIcon from "@mui/icons-material/ZoomOutOutlined";
 import TodayOutlinedIcon from "@mui/icons-material/TodayOutlined";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, Paged, uploadImage } from "../api/client";
+import { useAuth } from "../auth";
 import PlaceAutocomplete, { PlaceOption } from "../components/PlaceAutocomplete";
 import RichTextHtmlEditor from "../components/RichTextHtmlEditor";
 
@@ -44,6 +45,8 @@ type Mosque = { id: string; name: string };
 type CalendarSource = "event" | "announcement";
 type CalendarItem = {
   id: string;
+  key: string;
+  isClass?: boolean;
   type: CalendarSource;
   title: string;
   startsAt: Date;
@@ -86,6 +89,11 @@ type EventRow = {
 
 type AnnouncementRow = {
   id: string;
+  kind?: "general" | "class";
+  classSchedule?: { days: string[]; startTime: string; endTime?: string; startDate: string; endDate?: string };
+  classStatus?: "active" | "paused" | "ended";
+  pausedUntil?: string;
+  cancelledDates?: Array<{ date: string }>;
   title: LocalizedText;
   date: string;
   eventDate?: string;
@@ -124,6 +132,10 @@ function addDays(date: Date, amount: number) {
 
 function sameDay(left: Date, right: Date) {
   return left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth() && left.getDate() === right.getDate();
+}
+
+function localDateParam(date: Date) {
+  return localDateTimeParam(date).slice(0, 10);
 }
 
 function localDateTimeParam(date: Date) {
@@ -210,6 +222,9 @@ function emptyDraft(type: CalendarSource, mosqueId: string, eventDate: string): 
 }
 
 export default function CalendarPage() {
+  const { can } = useAuth();
+  const canEvents = can("events");
+  const canAnnouncements = can("announcements");
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [mosques, setMosques] = useState<Mosque[]>([]);
@@ -228,6 +243,7 @@ export default function CalendarPage() {
   const calendarItems = useMemo<CalendarItem[]>(() => {
     const eventItems = events.map((event) => ({
       id: event.id,
+      key: event.id,
       type: "event" as const,
       title: titleText(event.title),
       startsAt: new Date(event.eventDate),
@@ -237,8 +253,30 @@ export default function CalendarPage() {
       attendeeCount: event.attendeeCount,
       capacity: event.capacity
     }));
-    const announcementItems = announcements.map((announcement) => ({
+    const weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    // A weekly class appears on each of its class days in the visible week.
+    const classItems = announcements.filter((announcement) => announcement.kind === "class" && announcement.classSchedule && announcement.classStatus !== "ended")
+      .flatMap((announcement) => days.flatMap((day) => {
+        const schedule = announcement.classSchedule!;
+        const date = localDateParam(day);
+        const paused = announcement.classStatus === "paused" && (!announcement.pausedUntil || date < announcement.pausedUntil);
+        if (!schedule.days.includes(weekdayNames[day.getDay()]) || date < schedule.startDate || (schedule.endDate && date > schedule.endDate)) return [];
+        if (paused || announcement.cancelledDates?.some((cancelled) => cancelled.date === date)) return [];
+        return [{
+          id: announcement.id,
+          key: `${announcement.id}:${date}`,
+          isClass: true,
+          type: "announcement" as const,
+          title: titleText(announcement.title),
+          startsAt: new Date(`${date}T${schedule.startTime}`),
+          endsAt: schedule.endTime ? new Date(`${date}T${schedule.endTime}`) : undefined,
+          status: announcement.status,
+          isPinned: announcement.isPinned
+        }];
+      }));
+    const announcementItems = announcements.filter((announcement) => announcement.kind !== "class").map((announcement) => ({
       id: announcement.id,
+      key: announcement.id,
       type: "announcement" as const,
       title: titleText(announcement.title),
       startsAt: new Date(announcement.eventDate || announcement.date),
@@ -246,8 +284,8 @@ export default function CalendarPage() {
       status: announcement.status,
       isPinned: announcement.isPinned
     }));
-    return [...eventItems, ...announcementItems].sort((left, right) => left.startsAt.getTime() - right.startsAt.getTime());
-  }, [events, announcements]);
+    return [...eventItems, ...classItems, ...announcementItems].sort((left, right) => left.startsAt.getTime() - right.startsAt.getTime());
+  }, [events, announcements, days]);
   const visibleHours = useMemo(() => {
     const weekItems = calendarItems.filter((item) => days.some((day) => sameDay(item.startsAt, day)));
     if (!weekItems.length) return Array.from({ length: 11 }, (_value, index) => index + 8);
@@ -275,12 +313,16 @@ export default function CalendarPage() {
   async function loadCalendarItems() {
     if (!mosqueId) return;
     setError("");
-    const [eventsResponse, announcementsResponse] = await Promise.all([
-      api.get<Paged<EventRow>>("/api/admin/events", { params: { mosqueId, pageSize: 100 } }),
-      api.get<Paged<AnnouncementRow>>("/api/admin/announcements", { params: { mosqueId, pageSize: 100 } })
+    const [eventItems, announcementItems] = await Promise.all([
+      canEvents
+        ? api.get<Paged<EventRow>>("/api/admin/events", { params: { mosqueId, pageSize: 100 } }).then(({ data }) => data.items)
+        : Promise.resolve([] as EventRow[]),
+      canAnnouncements
+        ? api.get<Paged<AnnouncementRow>>("/api/admin/announcements", { params: { mosqueId, pageSize: 100 } }).then(({ data }) => data.items)
+        : Promise.resolve([] as AnnouncementRow[])
     ]);
-    setEvents(eventsResponse.data.items);
-    setAnnouncements(announcementsResponse.data.items);
+    setEvents(eventItems);
+    setAnnouncements(announcementItems);
   }
 
   useEffect(() => {
@@ -290,6 +332,11 @@ export default function CalendarPage() {
   }, [mosqueId]);
 
   function createItem(type: CalendarSource, startsAt = localDateTimeParam(new Date())) {
+    if (type === "announcement") {
+      // Announcements use the full editor on the Announcements page.
+      navigate(`/announcements?mosqueId=${mosqueId}&tab=general&create=1&eventDate=${encodeURIComponent(startsAt)}`);
+      return;
+    }
     setActiveLang("en");
     setError("");
     setCreating(emptyDraft(type, mosqueId, startsAt));
@@ -297,7 +344,7 @@ export default function CalendarPage() {
 
   function openItem(item: CalendarItem) {
     const target = item.type === "event" ? "/events" : "/announcements";
-    navigate(`${target}?mosqueId=${mosqueId}`);
+    navigate(`${target}?mosqueId=${mosqueId}${item.type === "announcement" ? `&tab=${item.isClass ? "class" : "general"}` : ""}`);
   }
 
   function patchCreating(patch: Partial<CalendarDraft>) {
@@ -406,8 +453,8 @@ export default function CalendarPage() {
               {mosques.map((mosque) => <MenuItem key={mosque.id} value={mosque.id}>{mosque.name}</MenuItem>)}
             </Select>
           </FormControl>
-          <Button variant="outlined" startIcon={<AddOutlinedIcon />} disabled={!mosqueId} onClick={() => createItem("announcement")} sx={{ width: { xs: "100%", sm: "auto" } }}>Announcement</Button>
-          <Button variant="contained" startIcon={<AddOutlinedIcon />} disabled={!mosqueId} onClick={() => createItem("event")} sx={{ width: { xs: "100%", sm: "auto" } }}>Event</Button>
+          {canAnnouncements && <Button variant="outlined" startIcon={<AddOutlinedIcon />} disabled={!mosqueId} onClick={() => createItem("announcement")} sx={{ width: { xs: "100%", sm: "auto" } }}>Announcement</Button>}
+          {canEvents && <Button variant="contained" startIcon={<AddOutlinedIcon />} disabled={!mosqueId} onClick={() => createItem("event")} sx={{ width: { xs: "100%", sm: "auto" } }}>Event</Button>}
         </Stack>
       </Stack>
 
@@ -485,7 +532,7 @@ export default function CalendarPage() {
                   {visibleHours.map((hour, index) => (
                     <Box
                       key={`${day.toISOString()}-${hour}`}
-                      onDoubleClick={() => createItem("event", createAt(day, hour))}
+                      onDoubleClick={() => { if (canEvents) createItem("event", createAt(day, hour)); else if (canAnnouncements) createItem("announcement", createAt(day, hour)); }}
                       sx={{
                         position: "absolute",
                         top: index * zoom.rowHeight,
@@ -510,7 +557,7 @@ export default function CalendarPage() {
                     const left = `calc(${laneGap}px + ${item.lane} * (${width} + ${laneGap}px))`;
                     return (
                       <Box
-                        key={`${item.type}-${item.id}`}
+                        key={`${item.type}-${item.key}`}
                         onClick={() => openItem(item)}
                         sx={{
                           position: "absolute",
@@ -532,7 +579,7 @@ export default function CalendarPage() {
                           {item.title}
                         </Typography>
                         <Typography variant="caption" sx={{ color: isEvent ? "#0f766e" : "#6d28d9", display: "block", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {timeFormatter.format(item.startsAt)}{item.endsAt ? `-${timeFormatter.format(item.endsAt)}` : ""} · {isEvent ? "Event" : "Announcement"}
+                          {timeFormatter.format(item.startsAt)}{item.endsAt ? `-${timeFormatter.format(item.endsAt)}` : ""} · {isEvent ? "Event" : item.isClass ? "Weekly class" : "Announcement"}
                         </Typography>
                         {zoomIndex > 0 && (
                           <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
