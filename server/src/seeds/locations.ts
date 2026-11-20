@@ -1,5 +1,6 @@
 import { connectDb } from "../config/db.js";
 import { HalalPlace } from "../models/HalalPlace.js";
+import { upgradeBusinessCategories } from "../services/businessMaintenance.js";
 import { Mosque } from "../models/Mosque.js";
 
 await connectDb();
@@ -43,6 +44,8 @@ await HalalPlace.updateOne(
   },
   { upsert: true }
 );
+
+await upgradeBusinessCategories();
 
 console.log("Starter locations ready");
 process.exit(0);

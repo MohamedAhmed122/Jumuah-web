@@ -11,6 +11,7 @@
     "seed:admin": "tsx src/seeds/admin.ts",
     "seed:locations": "tsx src/seeds/locations.ts",
     "seed:demo": "tsx src/seeds/demoContent.ts",
+    "seed:businesses": "tsx src/seeds/businesses.ts",
     "seed:quiz": "tsx src/seeds/quiz.ts"
   },
   "dependencies": {

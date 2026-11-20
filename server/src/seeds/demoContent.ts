@@ -8,6 +8,8 @@ import { Announcement } from "../models/Announcement.js";
 import { Event } from "../models/Event.js";
 import { EventAttendance } from "../models/EventAttendance.js";
 import { HalalPlace } from "../models/HalalPlace.js";
+import { BusinessCategory } from "../models/BusinessCategory.js";
+import { upgradeBusinessCategories } from "../services/businessMaintenance.js";
 import { Mosque } from "../models/Mosque.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -518,5 +520,58 @@ for (const [name, category, imageFile, city, lat, lng, foodCategories, averageMe
   );
 }
 
-console.log(`Demo content ready: ${mosqueSeeds.length} mosques, ${announcementSeeds.length + vilniusAnnouncementSeeds.length} announcements, ${vilniusEventSeeds.length + sharedCommunityEventSeeds.length} events, ${halalSeeds.length} halal places.`);
+// Food categories for the halal places above, then a few demo services for the "Others" tab.
+await upgradeBusinessCategories();
+const serviceCategorySeeds = [
+  { en: "Mechanic", ru: "Автомеханик", lt: "Automechanikas" },
+  { en: "Barber", ru: "Барбер", lt: "Kirpėjas" },
+  { en: "Accountant", ru: "Бухгалтер", lt: "Buhalteris" }
+];
+const serviceCategoryIds = new Map<string, unknown>();
+for (const [index, name] of serviceCategorySeeds.entries()) {
+  const category = await BusinessCategory.findOneAndUpdate(
+    { section: "other", "name.en": name.en },
+    { $setOnInsert: { name, section: "other", sortOrder: index, isActive: true } },
+    { upsert: true, new: true }
+  );
+  serviceCategoryIds.set(name.en, category._id);
+}
+const serviceSeeds = [
+  { name: "Demo • Ali's Mobile Mechanic", category: "Mechanic", city: "Vilnius", serviceCities: ["Vilnius", "Trakai"], image: "fast1.jpg", hours: { open: "08:00", close: "18:00" } },
+  { name: "Demo • Sunnah Barber", category: "Barber", city: "Kaunas", address: "Demo address, Kaunas", lat: 54.8985, lng: 23.9036, image: "rest1.jpg", hours: { open: "10:00", close: "20:00" } },
+  { name: "Demo • Halal Finance Accounting", category: "Accountant", city: "Vilnius", serviceAll: true, image: "market1.jpg", hours: { open: "09:00", close: "17:00" } }
+];
+for (const [index, service] of serviceSeeds.entries()) {
+  const weekdays = { monday: service.hours, tuesday: service.hours, wednesday: service.hours, thursday: service.hours, friday: service.hours };
+  await HalalPlace.updateOne(
+    { name: service.name },
+    {
+      $set: {
+        name: service.name,
+        categoryIds: [serviceCategoryIds.get(service.category)],
+        image: seedImage(service.image),
+        locationType: service.address ? "shop" : "mobile",
+        ...(service.address ? { address: service.address, lat: service.lat, lng: service.lng } : {}),
+        ...(service.serviceCities ? { serviceCities: service.serviceCities } : {}),
+        ...(service.serviceAll ? { serviceAllLithuania: true } : {}),
+        phone: `+370 600 ${String(13000 + index).padStart(5, "0")}`,
+        whatsapp: `+370 600 ${String(13000 + index).padStart(5, "0")}`,
+        openingHours: weekdays,
+        hours: `${service.hours.open}-${service.hours.close}`,
+        descriptionHtml: {
+          en: `<p>A demo Muslim-owned ${service.category.toLowerCase()} service in ${service.city}.</p>`,
+          ru: `<p>Демо-услуга (${service.category}) от мусульманского предпринимателя в городе ${service.city}.</p>`,
+          lt: `<p>Demonstracinė musulmonų verslo paslauga (${service.category}) mieste ${service.city}.</p>`
+        },
+        country: "Lithuania",
+        city: service.city,
+        isActive: true,
+        sortOrder: 200 + index
+      }
+    },
+    { upsert: true }
+  );
+}
+
+console.log(`Demo content ready: ${mosqueSeeds.length} mosques, ${announcementSeeds.length + vilniusAnnouncementSeeds.length} announcements, ${vilniusEventSeeds.length + sharedCommunityEventSeeds.length} events, ${halalSeeds.length} halal places, ${serviceSeeds.length} services.`);
 await mongoose.disconnect();
