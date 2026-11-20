@@ -1,27 +1,29 @@
 import { useState } from "react";
 import { Outlet, NavLink, useNavigate } from "react-router-dom";
-import { AppBar, Box, Button, Drawer, IconButton, List, ListItemButton, ListItemText, Toolbar, Typography } from "@mui/material";
+import { AppBar, Box, Button, Divider, Drawer, IconButton, List, ListItemButton, ListItemText, Toolbar, Typography } from "@mui/material";
 import MenuOutlinedIcon from "@mui/icons-material/MenuOutlined";
-
-const navItems = [
-  ["Dashboard", "/"],
-  ["Calendar", "/calendar"],
-  ["Admin Users", "/users"],
-  ["Mosques", "/mosques"],
-  ["Prayer Times", "/prayer-times"],
-  ["Halal Places", "/halal-places"],
-  ["Events", "/events"],
-  ["Quiz Questions", "/quiz-questions"],
-  ["Push Registrations", "/push-registrations"],
-  ["Import", "/import"]
-];
+import { hasAccess, roleLabels, useAuth } from "../auth";
+import { appPages } from "../navigation";
 
 const drawerWidth = 248;
 
 export default function AppLayout() {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const auth = useAuth();
+  const { user, isAdmin } = auth;
+  const navItems = appPages
+    .filter((page) => page.nav !== "hidden" && (page.nav === "all" || !isAdmin) && hasAccess(auth, page.access))
+    .map((page) => [page.label(user.role), page.path] as const);
   const drawer = (
+    <>
+    <Box sx={{ px: 2, py: 1.5 }}>
+      <Typography variant="body2" noWrap title={user.email}>{user.email}</Typography>
+      <Typography variant="caption" color="text.secondary" component="div" noWrap>
+        {roleLabels[user.role]}{user.mosqueName ? ` · ${user.mosqueName}` : ""}
+      </Typography>
+    </Box>
+    <Divider />
     <List>
       {navItems.map(([label, href]) => (
         <ListItemButton
@@ -36,6 +38,7 @@ export default function AppLayout() {
         </ListItemButton>
       ))}
     </List>
+    </>
   );
 
   return (
@@ -63,7 +66,9 @@ export default function AppLayout() {
             noWrap
             sx={{ flexGrow: 1, minWidth: 0, fontSize: { xs: "1rem", sm: "1.25rem" }, lineHeight: 1.25 }}
           >
-            Muslim Community Lithuania Admin
+            {isAdmin
+              ? <><Box component="span" sx={{ display: { xs: "none", sm: "inline" } }}>Muslim Community Lithuania </Box>Admin</>
+              : user.mosqueName ?? "Mosque Admin"}
           </Typography>
           <Button
             color="inherit"
