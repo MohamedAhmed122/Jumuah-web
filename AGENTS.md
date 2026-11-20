@@ -28,6 +28,7 @@ npm run build
 npm run seed:admin
 npm run seed:locations
 npm run seed:demo
+npm run seed:businesses
 npm run seed:quiz
 ```
 
@@ -69,7 +70,7 @@ Do not rely on the fallback JWT secret or bootstrap admin credentials outside lo
 - `server/src/utils/validation.ts`: shared Zod validation
 - `server/src/utils/serialize.ts`: MongoDB-to-API serialization
 
-All admin routes except `/api/admin/auth/login` must remain behind `requireAdmin`.
+All admin routes except `/api/admin/auth/login` must remain behind `requireAdmin`, which authenticates any active staff account (`admin`, `manager`, `assistant`). Routes for mosque staff are registered before `adminRouter.use(requireRole("admin"))` and must apply a permission guard (`requirePermission`) and mosque scoping (`scopedMosqueId`). Register anything global below that line so it stays main-admin-only by default.
 
 Validate incoming request parameters, queries, and bodies with Zod. Return MongoDB identifiers as string `id` fields through the existing serialization helpers.
 
@@ -81,7 +82,7 @@ Validate incoming request parameters, queries, and bodies with Zod. Return Mongo
 - `client/src/pages/resourceConfig.ts`: generic CRUD resource definitions
 - `client/src/pages/`: specialized admin screens
 
-Use the shared Axios client for API calls. Keep authenticated pages inside `RequireAuth`. When adding a top-level page, add both its route and its navigation entry unless it is intentionally hidden.
+Use the shared Axios client for API calls. Keep authenticated pages inside `RequireAuth`. When adding a top-level page, add its route in `client/src/main.tsx` (wrapped in `guarded(...)`) and its entry with the required `access` in `client/src/navigation.ts`, which drives both the route guard and the sidebar.
 
 ## API and data conventions
 
