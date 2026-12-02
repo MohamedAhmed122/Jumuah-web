@@ -1,5 +1,6 @@
 import { Notification, type NotificationWeekday } from "../models/Notification.js";
 import { sendNotificationPush } from "./push.js";
+import { deliverAnnouncementReminders } from "./announcementReminders.js";
 
 export function localScheduleParts(date: Date, timezone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -45,10 +46,13 @@ export async function deliverRepeatingNotifications(now = new Date()) {
   }
 }
 
+async function tick() {
+  await deliverRepeatingNotifications().catch((error) => console.error("Notification scheduler failed", error));
+  await deliverAnnouncementReminders().catch((error) => console.error("Announcement reminders failed", error));
+}
+
 export function startNotificationScheduler() {
-  void deliverRepeatingNotifications().catch((error) => console.error("Notification scheduler failed", error));
-  const timer = setInterval(() => {
-    void deliverRepeatingNotifications().catch((error) => console.error("Notification scheduler failed", error));
-  }, 30 * 1000);
+  void tick();
+  const timer = setInterval(() => void tick(), 30 * 1000);
   timer.unref();
 }

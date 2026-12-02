@@ -1,24 +1,19 @@
-import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Avatar,
   Box,
   Button,
-  Checkbox,
+  ButtonBase,
   Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControl,
-  FormControlLabel,
-  FormLabel,
   InputLabel,
-  ListItemText,
   MenuItem,
   Paper,
-  Radio,
-  RadioGroup,
   Select,
   Stack,
   Tab,
@@ -31,94 +26,56 @@ import {
   TextField,
   Typography
 } from "@mui/material";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
+import AddIcon from "@mui/icons-material/Add";
 import CampaignOutlinedIcon from "@mui/icons-material/CampaignOutlined";
+import EventRepeatOutlinedIcon from "@mui/icons-material/EventRepeatOutlined";
+import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsActiveOutlined";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
-import { Link, useSearchParams } from "react-router-dom";
-import { api, Paged, uploadImage } from "../api/client";
-import PlaceAutocomplete, { PlaceOption } from "../components/PlaceAutocomplete";
-import RichTextHtmlEditor from "../components/RichTextHtmlEditor";
+import { useSearchParams } from "react-router-dom";
+import BackToMosques from "../components/BackToMosques";
+import AnnouncementEditor, { AnnouncementDraft, draftFrom, newDraft } from "../components/AnnouncementEditor";
+import { api, Paged } from "../api/client";
+import { Announcement, AnnouncementKind, daysText, formatDay, title } from "./announcementTypes";
 
-type Lang = "en" | "ru" | "lt";
-type LocalizedText = Record<Lang, string>;
-type Mosque = { id: string; name: string; address?: string };
-type OutsideLocation = { address: string; lat?: number; lng?: number };
-type Announcement = {
-  id?: string;
-  title: LocalizedText;
-  descriptionHtml: LocalizedText;
-  image: string;
-  mosqueIds: string[];
-  status: "draft" | "published";
-  date: string;
-  eventDate: string;
-  endDate: string;
-  locationType: "mosque" | "outside";
-  locationMosqueId: string;
-  outsideLocation: OutsideLocation;
-  sendPushOnPublish: boolean;
-  hideAfterEndDate: boolean;
-  deleteAfterEndDate: boolean;
-  isPinned: boolean;
-  createdAt?: string;
-};
+type Mosque = { id: string; name: string };
+type ClassAction =
+  | { type: "days"; item: Announcement }
+  | { type: "pause"; item: Announcement }
+  | { type: "resume"; item: Announcement }
+  | { type: "end"; item: Announcement };
 
-const languages: Array<{ value: Lang; label: string }> = [
-  { value: "en", label: "English" },
-  { value: "ru", label: "Russian" },
-  { value: "lt", label: "Lithuanian" }
-];
-
-function localDateTime(value?: string | Date) {
-  const date = value ? new Date(value) : new Date();
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 16);
+function classState(item: Announcement): { label: string; color: "success" | "warning" | "default" | "error" } {
+  if (item.status === "draft") return { label: "Draft (not visible in the app)", color: "default" };
+  if (item.classStatus === "ended") return { label: "Course cancelled / finished", color: "error" };
+  if (item.classStatus === "paused") {
+    return { label: item.pausedUntil ? `On hold, back on ${formatDay(item.pausedUntil)}` : "On hold", color: "warning" };
+  }
+  return { label: "Running", color: "success" };
 }
 
-function emptyAnnouncement(mosqueId: string, eventDate = ""): Announcement {
-  return {
-    title: { en: "", ru: "", lt: "" },
-    descriptionHtml: { en: "<p></p>", ru: "<p></p>", lt: "<p></p>" },
-    image: "",
-    mosqueIds: mosqueId ? [mosqueId] : [],
-    status: "draft",
-    date: localDateTime(),
-    eventDate,
-    endDate: "",
-    locationType: "mosque",
-    locationMosqueId: mosqueId,
-    outsideLocation: { address: "" },
-    sendPushOnPublish: false,
-    hideAfterEndDate: false,
-    deleteAfterEndDate: false,
-    isPinned: false
-  };
+const shortDate = (value: string) => new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+/** Mirrors the public feed rules: visibility window, else events hide once they're over. */
+function visibilityText(item: Announcement) {
+  const now = Date.now();
+  const end = item.visibleUntil ?? (item.eventDate ? item.endDate ?? item.eventDate : undefined);
+  const prefix = item.visibleFrom && new Date(item.visibleFrom).getTime() > now ? `From ${shortDate(item.visibleFrom)} ` : "";
+  if (end && new Date(end).getTime() < now) return "Hidden (over)";
+  if (end) return `${prefix}until ${shortDate(end)}`.trim().replace(/^until/, "Until");
+  return prefix ? `${prefix}on` : "Until removed";
 }
 
-function localizedText(value: LocalizedText | string | undefined, fallback = ""): LocalizedText {
-  if (typeof value === "string") return { en: value, ru: fallback, lt: fallback };
-  return {
-    en: value?.en ?? fallback,
-    ru: value?.ru ?? fallback,
-    lt: value?.lt ?? fallback
-  };
-}
-
-function editableAnnouncement(item: Announcement): Announcement {
-  return {
-    ...item,
-    title: localizedText(item.title),
-    descriptionHtml: localizedText(item.descriptionHtml, "<p></p>"),
-    date: localDateTime(item.date),
-    eventDate: item.eventDate ? localDateTime(item.eventDate) : "",
-    endDate: item.endDate ? localDateTime(item.endDate) : "",
-    outsideLocation: item.outsideLocation ?? { address: "" },
-    locationMosqueId: item.locationMosqueId ?? ""
-  };
-}
-
-function hasText(html: string) {
-  return html.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim().length > 0;
+function TypeCard({ icon, title: heading, text, example, onClick }: { icon: ReactNode; title: string; text: string; example: string; onClick: () => void }) {
+  return (
+    <ButtonBase onClick={onClick} sx={{ flex: 1, textAlign: "left", borderRadius: 2, border: 1, borderColor: "divider", p: 2.5, alignItems: "flex-start", "&:hover": { borderColor: "primary.main", bgcolor: "action.hover" } }}>
+      <Stack spacing={1}>
+        <Box sx={{ color: "primary.main" }}>{icon}</Box>
+        <Typography sx={{ fontWeight: 700 }}>{heading}</Typography>
+        <Typography variant="body2" color="text.secondary">{text}</Typography>
+        <Typography variant="caption" color="text.secondary">{example}</Typography>
+      </Stack>
+    </ButtonBase>
+  );
 }
 
 export default function AnnouncementsPage() {
@@ -126,18 +83,24 @@ export default function AnnouncementsPage() {
   const [mosques, setMosques] = useState<Mosque[]>([]);
   const [mosqueId, setMosqueId] = useState(searchParams.get("mosqueId") ?? "");
   const [rows, setRows] = useState<Announcement[]>([]);
-  const [total, setTotal] = useState(0);
+  const requestedTab = searchParams.get("tab");
+  const [tab, setTab] = useState<AnnouncementKind>(requestedTab === "class" ? "class" : "general");
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
-  const [editing, setEditing] = useState<Announcement | null>(null);
-  const [activeLang, setActiveLang] = useState<Lang>("en");
-  const [uploading, setUploading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [choosingType, setChoosingType] = useState(false);
+  const [draft, setDraft] = useState<AnnouncementDraft | null>(null);
+  // The last action stays set while its dialog animates closed, so the dialog text doesn't go blank.
+  const [action, setActionState] = useState<ClassAction | null>(null);
+  const [actionOpen, setActionOpen] = useState(false);
+  const [pauseUntil, setPauseUntil] = useState("");
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const createHandled = useRef(false);
+  const tabChosen = useRef(false);
 
   const mosqueNames = useMemo(() => new Map(mosques.map((mosque) => [mosque.id, mosque.name])), [mosques]);
+  const classes = rows.filter((item) => item.kind === "class");
+  const general = rows.filter((item) => item.kind !== "class");
 
   useEffect(() => {
     void api.get<Paged<Mosque>>("/api/admin/mosques", { params: { pageSize: 100 } })
@@ -157,11 +120,13 @@ export default function AnnouncementsPage() {
 
   async function load() {
     if (!mosqueId) return;
-    const { data } = await api.get<Paged<Announcement>>("/api/admin/announcements", {
-      params: { mosqueId, search, status: status || undefined, pageSize: 100 }
-    });
+    const { data } = await api.get<Paged<Announcement>>("/api/admin/announcements", { params: { mosqueId, search, pageSize: 100 } });
     setRows(data.items);
-    setTotal(data.total);
+    // Open on the classes tab when the mosque has classes, unless a tab was asked for.
+    if (!requestedTab && !tabChosen.current) {
+      tabChosen.current = true;
+      setTab(data.items.some((item) => item.kind === "class") ? "class" : "general");
+    }
   }
 
   useEffect(() => {
@@ -169,300 +134,325 @@ export default function AnnouncementsPage() {
       void load().catch((requestError: any) => setError(requestError.response?.data?.message ?? "Announcements could not be loaded."));
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [mosqueId, search, status]);
+  }, [mosqueId, search]);
 
-  function openCreate() {
-    setActiveLang("en");
-    setError("");
-    setEditing(emptyAnnouncement(mosqueId, searchParams.get("eventDate") ?? ""));
-  }
-
+  // Opened from the Calendar with ?create=1&eventDate=...
   useEffect(() => {
     if (createHandled.current || searchParams.get("create") !== "1" || !mosqueId) return;
     createHandled.current = true;
-    openCreate();
+    tabChosen.current = true;
+    setTab("general");
+    setDraft(newDraft("general", mosqueId, searchParams.get("eventDate") ?? ""));
   }, [mosqueId, searchParams]);
 
-  function validate(item: Announcement) {
-    if (!item.mosqueIds.length) return "Select at least one audience mosque.";
-    if (!item.image) return "Upload an announcement image.";
-    if (languages.some((language) => !item.title[language.value].trim())) return "Add the title in English, Russian and Lithuanian.";
-    if (languages.some((language) => !hasText(item.descriptionHtml[language.value]))) return "Add the description in English, Russian and Lithuanian.";
-    if (!item.date) return "Announcement date is required.";
-    if (item.locationType === "mosque" && !item.locationMosqueId) return "Select the event mosque.";
-    if (item.locationType === "outside" && (!item.outsideLocation.address || !Number.isFinite(item.outsideLocation.lat) || !Number.isFinite(item.outsideLocation.lng))) {
-      return "Select an outside address from autocomplete.";
-    }
-    if ((item.hideAfterEndDate || item.deleteAfterEndDate) && !item.endDate) return "End date is required for automatic expiry.";
-    if (item.eventDate && item.endDate && item.endDate < item.eventDate) return "End date must be after the event date.";
-    return "";
+  function startNew(kind: AnnouncementKind) {
+    setChoosingType(false);
+    tabChosen.current = true;
+    setTab(kind);
+    setDraft(newDraft(kind, mosqueId));
   }
 
-  async function save() {
-    if (!editing) return;
-    const validationError = validate(editing);
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      const payload = {
-        ...editing,
-        eventDate: editing.eventDate || null,
-        endDate: editing.endDate || null,
-        locationMosqueId: editing.locationType === "mosque" ? editing.locationMosqueId : "",
-        outsideLocation: editing.locationType === "outside" ? editing.outsideLocation : null
-      };
-      if (editing.id) await api.put(`/api/admin/announcements/${editing.id}`, payload);
-      else await api.post("/api/admin/announcements", payload);
-      setEditing(null);
-      setMessage(editing.id ? "Announcement updated." : "Announcement created.");
-      await load();
-    } catch (requestError: any) {
-      setError(requestError.response?.data?.message ?? "Announcement could not be saved.");
-    } finally {
-      setSaving(false);
-    }
+  function changeMosque(nextMosqueId: string) {
+    setMosqueId(nextMosqueId);
+    setSearchParams({ mosqueId: nextMosqueId }, { replace: true });
   }
 
   async function remove(item: Announcement) {
-    if (!item.id || !confirm("Delete this announcement permanently?")) return;
+    const what = item.kind === "class" ? "class" : "announcement";
+    if (!confirm(`Delete this ${what} permanently? Users will NOT be notified. To tell users the course is cancelled, use "Cancel course" instead.`)) return;
     await api.delete(`/api/admin/announcements/${item.id}`);
-    setMessage("Announcement deleted.");
+    setMessage(`${what === "class" ? "Class" : "Announcement"} deleted.`);
     await load();
   }
 
-  async function selectImage(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || !editing) return;
-    setUploading(true);
+  function setAction(next: ClassAction | null) {
+    if (next) setActionState(next);
+    setActionOpen(Boolean(next));
+  }
+
+  async function runAction(path: string, body: Record<string, unknown>, done: string) {
+    setBusy(true);
     setError("");
     try {
-      const image = await uploadImage(file);
-      setEditing((current) => current ? { ...current, image } : current);
+      const { data } = await api.post<{ announcement: Announcement; recipients: number }>(path, body);
+      setRows((current) => current.map((row) => row.id === data.announcement.id ? data.announcement : row));
+      const notified = data.announcement.status === "published" ? ` ${data.recipients} device(s) notified.` : " (Draft, so nobody was notified.)";
+      setMessage(`${done}${notified}`);
+      return data.announcement;
     } catch (requestError: any) {
-      setError(requestError.response?.data?.message ?? "Image could not be uploaded.");
+      setError(requestError.response?.data?.message ?? "That didn't work, please try again.");
+      return null;
     } finally {
-      setUploading(false);
+      setBusy(false);
     }
   }
 
-  function patch(patchValue: Partial<Announcement>) {
-    setEditing((current) => current ? { ...current, ...patchValue } : current);
+  async function toggleDay(item: Announcement, date: string, cancelled: boolean) {
+    const updated = await runAction(
+      `/api/admin/announcements/${item.id}/${cancelled ? "restore-date" : "cancel-date"}`,
+      { date },
+      cancelled ? `The class on ${formatDay(date)} is back on.` : `The class on ${formatDay(date)} is cancelled.`
+    );
+    if (updated) setAction({ type: "days", item: updated });
   }
 
   return (
     <>
-      <Button component={Link} to="/mosques" startIcon={<ArrowBackOutlinedIcon />} sx={{ mb: 1 }}>Back to mosques</Button>
+      <BackToMosques />
       <Stack direction={{ xs: "column", md: "row" }} alignItems={{ xs: "stretch", md: "flex-end" }} justifyContent="space-between" spacing={2} sx={{ mb: 3 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="h4" sx={{ fontWeight: 700, fontSize: { xs: "2rem", sm: "2.125rem" } }}>Announcements</Typography>
-          <Typography color="text.secondary">{total} announcements for the selected mosque</Typography>
+          <Typography color="text.secondary">Weekly classes and one-time notices for app users</Typography>
         </Box>
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-          <FormControl size="small" sx={{ width: { xs: "100%", sm: 260 } }}>
-            <InputLabel>Mosque</InputLabel>
-            <Select label="Mosque" value={mosqueId} onChange={(event) => {
-              const nextMosqueId = event.target.value;
-              setMosqueId(nextMosqueId);
-              setSearchParams({ mosqueId: nextMosqueId }, { replace: true });
-            }}>
-              {mosques.map((mosque) => <MenuItem key={mosque.id} value={mosque.id}>{mosque.name}</MenuItem>)}
-            </Select>
-          </FormControl>
-          <Button variant="contained" startIcon={<CampaignOutlinedIcon />} disabled={!mosqueId} onClick={openCreate} sx={{ width: { xs: "100%", sm: "auto" } }}>Create announcement</Button>
+          {mosques.length > 1 && (
+            <FormControl size="small" sx={{ width: { xs: "100%", sm: 260 } }}>
+              <InputLabel>Mosque</InputLabel>
+              <Select label="Mosque" value={mosqueId} onChange={(event) => changeMosque(event.target.value)}>
+                {mosques.map((mosque) => <MenuItem key={mosque.id} value={mosque.id}>{mosque.name}</MenuItem>)}
+              </Select>
+            </FormControl>
+          )}
+          <Button variant="contained" startIcon={<AddIcon />} disabled={!mosqueId} onClick={() => setChoosingType(true)}>New</Button>
         </Stack>
       </Stack>
 
       {message && <Alert severity="success" onClose={() => setMessage("")} sx={{ mb: 2 }}>{message}</Alert>}
-      {!editing && error && <Alert severity="error" onClose={() => setError("")} sx={{ mb: 2 }}>{error}</Alert>}
+      {error && !draft && <Alert severity="error" onClose={() => setError("")} sx={{ mb: 2 }}>{error}</Alert>}
 
-      <Paper sx={{ p: 2, mb: 2 }}>
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-          <TextField size="small" label="Search" value={search} onChange={(event) => setSearch(event.target.value)} fullWidth sx={{ maxWidth: { sm: 360 } }} />
-          <FormControl size="small" sx={{ width: { xs: "100%", sm: 180 } }}>
-            <InputLabel>Status</InputLabel>
-            <Select label="Status" value={status} onChange={(event) => setStatus(event.target.value)}>
-              <MenuItem value="">All</MenuItem>
-              <MenuItem value="draft">Draft</MenuItem>
-              <MenuItem value="published">Published</MenuItem>
-            </Select>
-          </FormControl>
+      <Paper sx={{ mb: 2 }}>
+        <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ sm: "center" }} sx={{ px: 2 }}>
+          <Tabs value={tab} onChange={(_event, value: AnnouncementKind) => { tabChosen.current = true; setTab(value); }}>
+            <Tab value="class" label={`Weekly classes (${classes.length})`} />
+            <Tab value="general" label={`One-time (${general.length})`} />
+          </Tabs>
+          <TextField size="small" placeholder="Search by title" value={search} onChange={(event) => setSearch(event.target.value)} sx={{ my: 1, width: { xs: "100%", sm: 260 } }} />
         </Stack>
       </Paper>
 
-      <Paper sx={{ overflowX: "auto", width: "100%" }}>
-        <Table size="small" sx={{ minWidth: 900 }}>
-          <TableHead>
-            <TableRow>
-              <TableCell>Announcement</TableCell>
-              <TableCell>Audience</TableCell>
-              <TableCell>Location</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Event</TableCell>
-              <TableCell align="right">Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {rows.map((item) => (
-              <TableRow key={item.id}>
-                <TableCell>
-                  <Stack direction="row" spacing={1.5} alignItems="center">
-                    <Avatar src={item.image} variant="rounded" />
-                    <Box>
-                      <Stack direction="row" spacing={0.75} alignItems="center">
+      {tab === "class" ? (
+        <Stack spacing={1.5}>
+          {classes.map((item) => {
+            const state = classState(item);
+            const schedule = item.classSchedule;
+            const cancelledSoon = (item.upcomingDays ?? []).filter((day) => day.cancelled);
+            const ended = item.classStatus === "ended";
+            return (
+              <Paper key={item.id} sx={{ p: 2 }}>
+                <Stack direction={{ xs: "column", md: "row" }} spacing={2} justifyContent="space-between">
+                  <Stack direction="row" spacing={2} sx={{ minWidth: 0 }}>
+                    <Avatar src={item.image} variant="rounded" sx={{ width: 56, height: 56 }} />
+                    <Box sx={{ minWidth: 0 }}>
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                         {item.isPinned && <PushPinOutlinedIcon color="secondary" fontSize="small" />}
-                        <Typography variant="body2" sx={{ fontWeight: 700 }}>{item.title.en || item.title.ru || item.title.lt}</Typography>
+                        <Typography sx={{ fontWeight: 700 }}>{title(item)}</Typography>
+                        <Chip size="small" label={state.label} color={state.color} />
                       </Stack>
-                      <Typography variant="caption" color="text.secondary">{new Date(item.date).toLocaleString()}</Typography>
+                      {schedule && (
+                        <Typography variant="body2">
+                          Every {daysText(schedule.days)} · {schedule.startTime}{schedule.endTime ? `–${schedule.endTime}` : ""}
+                          <Typography component="span" variant="body2" color="text.secondary">
+                            {" "}· from {formatDay(schedule.startDate)}{schedule.endDate ? ` to ${formatDay(schedule.endDate)}` : ""}
+                          </Typography>
+                        </Typography>
+                      )}
+                      {!ended && (
+                        <Typography variant="body2" color="text.secondary">
+                          {item.nextSession ? `Next class: ${formatDay(item.nextSession.date)} at ${item.nextSession.startTime}` : "No upcoming class"}
+                          {" · "}
+                          {item.reminderTime ? `Reminder at ${item.reminderTime} on class days` : "No morning reminder"}
+                        </Typography>
+                      )}
+                      {cancelledSoon.length > 0 && (
+                        <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                          <Typography variant="caption" color="text.secondary">Cancelled:</Typography>
+                          {cancelledSoon.map((day) => <Chip key={day.date} size="small" variant="outlined" color="error" label={formatDay(day.date)} />)}
+                        </Stack>
+                      )}
                     </Box>
                   </Stack>
-                </TableCell>
-                <TableCell>
-                  <Stack direction="row" gap={0.5} flexWrap="wrap">
-                    {item.mosqueIds.map((id) => <Chip key={id} label={mosqueNames.get(id) ?? id} size="small" />)}
+                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap alignItems="flex-start" justifyContent={{ md: "flex-end" }} sx={{ flexShrink: 0, maxWidth: { md: 380 } }}>
+                    {!ended && <Button size="small" variant="outlined" onClick={() => setAction({ type: "days", item })}>Cancel a day</Button>}
+                    {item.classStatus === "active" && <Button size="small" variant="outlined" color="warning" onClick={() => { setPauseUntil(""); setAction({ type: "pause", item }); }}>Put on hold</Button>}
+                    {item.classStatus === "paused" && <Button size="small" variant="outlined" color="success" onClick={() => setAction({ type: "resume", item })}>Resume</Button>}
+                    {!ended && <Button size="small" variant="outlined" color="error" onClick={() => setAction({ type: "end", item })}>Cancel course</Button>}
+                    <Button size="small" onClick={() => setDraft(draftFrom(item))}>Edit</Button>
+                    <Button size="small" color="error" onClick={() => void remove(item)}>Delete</Button>
                   </Stack>
-                </TableCell>
-                <TableCell>{item.locationType === "mosque" ? mosqueNames.get(item.locationMosqueId) ?? "Mosque" : item.outsideLocation?.address ?? "Outside"}</TableCell>
-                <TableCell><Chip label={item.status} color={item.status === "published" ? "success" : "default"} size="small" /></TableCell>
-                <TableCell>{item.eventDate ? new Date(item.eventDate).toLocaleString() : "-"}</TableCell>
-                <TableCell align="right">
-                  <Button size="small" onClick={() => {
-                    setActiveLang("en");
-                    setError("");
-                    setEditing(editableAnnouncement(item));
-                  }}>Edit</Button>
-                  <Button size="small" color="error" onClick={() => void remove(item)}>Delete</Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!rows.length && (
-              <TableRow><TableCell colSpan={6} align="center" sx={{ py: 6, color: "text.secondary" }}>No announcements for this mosque yet.</TableCell></TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </Paper>
-
-      <Dialog open={Boolean(editing)} onClose={() => !saving && setEditing(null)} maxWidth="md" fullWidth sx={{ "& .MuiDialog-paper": { m: { xs: 1, sm: 4 }, width: { xs: "calc(100% - 16px)", sm: "100%" } } }}>
-        <DialogTitle>{editing?.id ? "Edit announcement" : "Create announcement"}</DialogTitle>
-        <DialogContent>
-          {editing && (
-            <Stack spacing={2.5} sx={{ mt: 1 }}>
-              {error && <Alert severity="error">{error}</Alert>}
-
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                <Button component="label" variant="outlined" disabled={uploading} sx={{ minWidth: 180 }}>
-                  {uploading ? "Uploading…" : editing.image ? "Change image" : "Upload image"}
-                  <input hidden type="file" accept="image/*" onChange={(event) => void selectImage(event)} />
-                </Button>
-                {editing.image && <Avatar src={editing.image} variant="rounded" sx={{ width: 72, height: 72 }} />}
-                <FormControl fullWidth>
-                  <InputLabel>Status</InputLabel>
-                  <Select label="Status" value={editing.status} onChange={(event) => patch({ status: event.target.value as Announcement["status"] })}>
-                    <MenuItem value="draft">Draft</MenuItem>
-                    <MenuItem value="published">Published</MenuItem>
-                  </Select>
-                </FormControl>
-              </Stack>
-
-              <Tabs value={activeLang} onChange={(_event, value: Lang) => setActiveLang(value)} variant="scrollable" scrollButtons="auto">
-                {languages.map((language) => <Tab key={language.value} value={language.value} label={language.label} />)}
-              </Tabs>
-              <TextField
-                label={`Title (${activeLang.toUpperCase()})`}
-                value={editing.title[activeLang]}
-                onChange={(event) => patch({ title: { ...editing.title, [activeLang]: event.target.value } })}
-                required
-              />
-              <RichTextHtmlEditor
-                label={`Description (${activeLang.toUpperCase()})`}
-                value={editing.descriptionHtml[activeLang]}
-                onChange={(descriptionHtml) => patch({ descriptionHtml: { ...editing.descriptionHtml, [activeLang]: descriptionHtml } })}
-              />
-
-              <FormControl fullWidth>
-                <InputLabel>Audience mosques</InputLabel>
-                <Select
-                  multiple
-                  label="Audience mosques"
-                  value={editing.mosqueIds}
-                  onChange={(event) => patch({ mosqueIds: typeof event.target.value === "string" ? event.target.value.split(",") : event.target.value })}
-                  renderValue={(selected) => selected.map((id) => mosqueNames.get(id) ?? id).join(", ")}
-                >
-                  {mosques.map((mosque) => (
-                    <MenuItem key={mosque.id} value={mosque.id}>
-                      <Checkbox checked={editing.mosqueIds.includes(mosque.id)} />
-                      <ListItemText primary={mosque.name} />
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-
-              <FormControl>
-                <FormLabel>Event location</FormLabel>
-                <RadioGroup row={false} sx={{ flexDirection: { xs: "column", sm: "row" } }} value={editing.locationType} onChange={(event) => {
-                  const locationType = event.target.value as Announcement["locationType"];
-                  patch({ locationType, locationMosqueId: locationType === "mosque" ? editing.locationMosqueId || mosqueId : editing.locationMosqueId });
-                }}>
-                  <FormControlLabel value="mosque" control={<Radio />} label="Inside a mosque" />
-                  <FormControlLabel value="outside" control={<Radio />} label="Outside a mosque" />
-                </RadioGroup>
-              </FormControl>
-              {editing.locationType === "mosque" ? (
-                <FormControl fullWidth>
-                  <InputLabel>Event mosque</InputLabel>
-                  <Select label="Event mosque" value={editing.locationMosqueId} onChange={(event) => patch({ locationMosqueId: event.target.value })}>
-                    {mosques.map((mosque) => <MenuItem key={mosque.id} value={mosque.id}>{mosque.name}</MenuItem>)}
-                  </Select>
-                </FormControl>
-              ) : (
-                <PlaceAutocomplete
-                  label="Outside location"
-                  value={editing.outsideLocation.address}
-                  required
-                  onAddressChange={(address) => patch({
-                    outsideLocation: address === editing.outsideLocation.address ? editing.outsideLocation : { address }
-                  })}
-                  onPlaceSelect={(place: PlaceOption) => patch({ outsideLocation: { address: place.address, lat: place.lat, lng: place.lng } })}
-                />
-              )}
-
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                <TextField fullWidth type="datetime-local" label="Announcement date" value={editing.date} onChange={(event) => patch({ date: event.target.value })} InputLabelProps={{ shrink: true }} required />
-                <TextField fullWidth type="datetime-local" label="Event date" value={editing.eventDate} onChange={(event) => patch({ eventDate: event.target.value })} InputLabelProps={{ shrink: true }} />
-                <TextField fullWidth type="datetime-local" label="End date" value={editing.endDate} onChange={(event) => patch({ endDate: event.target.value })} InputLabelProps={{ shrink: true }} />
-              </Stack>
-
-              <Paper variant="outlined" sx={{ p: 2 }}>
-                <Stack>
-                  <FormControlLabel
-                    control={<Checkbox checked={editing.sendPushOnPublish} onChange={(event) => patch({ sendPushOnPublish: event.target.checked })} />}
-                    label="Send a push notification when published"
-                  />
-                  <FormControlLabel
-                    control={<Checkbox checked={editing.isPinned} onChange={(event) => patch({ isPinned: event.target.checked })} />}
-                    label="Pin this announcement above regular announcements"
-                  />
-                  <FormControlLabel
-                    disabled={editing.deleteAfterEndDate}
-                    control={<Checkbox checked={editing.hideAfterEndDate} onChange={(event) => patch({ hideAfterEndDate: event.target.checked })} />}
-                    label="Hide this announcement after the end date"
-                  />
-                  <FormControlLabel
-                    control={<Checkbox checked={editing.deleteAfterEndDate} onChange={(event) => patch({ deleteAfterEndDate: event.target.checked, hideAfterEndDate: event.target.checked ? false : editing.hideAfterEndDate })} />}
-                    label="Permanently delete this announcement after the end date"
-                  />
                 </Stack>
               </Paper>
-            </Stack>
+            );
+          })}
+          {!classes.length && (
+            <Paper sx={{ p: 5, textAlign: "center" }}>
+              <Typography color="text.secondary" sx={{ mb: 2 }}>No weekly classes yet, e.g. Arabic every Monday and Tuesday at 17:30.</Typography>
+              <Button variant="outlined" startIcon={<AddIcon />} disabled={!mosqueId} onClick={() => startNew("class")}>New weekly class</Button>
+            </Paper>
           )}
+        </Stack>
+      ) : (
+        <Paper sx={{ overflowX: "auto", width: "100%" }}>
+          <Table size="small" sx={{ minWidth: 760 }}>
+            <TableHead>
+              <TableRow>
+                <TableCell>Announcement</TableCell>
+                <TableCell>When</TableCell>
+                <TableCell>Visible in the app</TableCell>
+                <TableCell>Status</TableCell>
+                {mosques.length > 1 && <TableCell>Audience</TableCell>}
+                <TableCell align="right">Actions</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {general.map((item) => (
+                <TableRow key={item.id}>
+                  <TableCell>
+                    <Stack direction="row" spacing={1.5} alignItems="center">
+                      <Avatar src={item.image} variant="rounded" />
+                      <Stack direction="row" spacing={0.75} alignItems="center">
+                        {item.isPinned && <PushPinOutlinedIcon color="secondary" fontSize="small" />}
+                        <Typography variant="body2" sx={{ fontWeight: 700 }}>{title(item)}</Typography>
+                      </Stack>
+                    </Stack>
+                  </TableCell>
+                  <TableCell>
+                    {item.eventDate ? new Date(item.eventDate).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "-"}
+                    {item.endDate && item.eventDate && ` – ${new Date(item.endDate).toLocaleTimeString([], { timeStyle: "short" })}`}
+                    {item.reminderTime && item.eventDate && <Typography variant="caption" display="block" color="text.secondary">Reminder at {item.reminderTime}</Typography>}
+                  </TableCell>
+                  <TableCell>{visibilityText(item)}</TableCell>
+                  <TableCell>
+                    <Chip size="small" label={item.status === "published" ? "Published" : "Draft"} color={item.status === "published" ? "success" : "default"} />
+                    {item.pushSentAt && <Typography variant="caption" display="block" color="text.secondary">Notified {new Date(item.pushSentAt).toLocaleDateString()}</Typography>}
+                  </TableCell>
+                  {mosques.length > 1 && (
+                    <TableCell>
+                      <Stack direction="row" gap={0.5} flexWrap="wrap">
+                        {item.mosqueIds.length === mosques.length ? <Chip size="small" label="All mosques" /> : item.mosqueIds.map((id) => <Chip key={id} label={mosqueNames.get(id) ?? id} size="small" />)}
+                      </Stack>
+                    </TableCell>
+                  )}
+                  <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                    <Button size="small" onClick={() => setDraft(draftFrom(item))}>Edit</Button>
+                    <Button size="small" color="error" onClick={() => void remove(item)}>Delete</Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!general.length && (
+                <TableRow><TableCell colSpan={6} align="center" sx={{ py: 6, color: "text.secondary" }}>No one-time announcements yet.</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </Paper>
+      )}
+
+      <Dialog open={choosingType} onClose={() => setChoosingType(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>What do you want to post?</DialogTitle>
+        <DialogContent>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ pt: 1 }}>
+            <TypeCard
+              icon={<EventRepeatOutlinedIcon fontSize="large" />}
+              title="Weekly class"
+              text="Repeats on the same day(s) and time every week. Users get a reminder on the morning of each class day."
+              example="e.g. Arabic every Mon & Tue at 17:30, Quran on Saturdays"
+              onClick={() => startNew("class")}
+            />
+            <TypeCard
+              icon={<CampaignOutlinedIcon fontSize="large" />}
+              title="One-time announcement"
+              text="Something everyone should know about, sent as a push notification when you publish it."
+              example="e.g. Special Jummah this Friday, Eid program, fundraiser"
+              onClick={() => startNew("general")}
+            />
+          </Stack>
         </DialogContent>
-        <DialogActions sx={{ flexDirection: { xs: "column-reverse", sm: "row" }, alignItems: { xs: "stretch", sm: "center" }, px: { xs: 2, sm: 3 } }}>
-          <Button disabled={saving} onClick={() => setEditing(null)}>Cancel</Button>
-          <Button variant="contained" disabled={saving || uploading} onClick={() => void save()}>{saving ? "Saving…" : "Save announcement"}</Button>
+      </Dialog>
+
+      <AnnouncementEditor
+        draft={draft}
+        mosques={mosques}
+        onChange={setDraft}
+        onSaved={(text) => { setMessage(text); void load(); }}
+      />
+
+      <Dialog open={actionOpen && action?.type === "days"} onClose={() => !busy && setAction(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          Cancel a day
+          <Typography variant="body2" color="text.secondary">Only that day is cancelled; the course continues. Users get a push notification straight away.</Typography>
+        </DialogTitle>
+        <DialogContent dividers>
+          {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
+          <Stack spacing={1}>
+            {(action?.item.upcomingDays ?? []).map((day) => (
+              <Stack key={day.date} direction="row" alignItems="center" justifyContent="space-between">
+                <Typography sx={{ textDecoration: day.cancelled ? "line-through" : "none", color: day.cancelled || day.paused ? "text.secondary" : "text.primary" }}>
+                  {formatDay(day.date)} · {action?.item.classSchedule?.startTime}
+                </Typography>
+                {day.paused ? (
+                  <Chip size="small" label="On hold" />
+                ) : day.cancelled ? (
+                  <Button size="small" color="success" disabled={busy} onClick={() => action && void toggleDay(action.item, day.date, true)}>Undo, class is on</Button>
+                ) : (
+                  <Button size="small" color="error" variant="outlined" disabled={busy} onClick={() => action && void toggleDay(action.item, day.date, false)}>Cancel this day</Button>
+                )}
+              </Stack>
+            ))}
+            {!action?.item.upcomingDays?.length && <Typography color="text.secondary">No upcoming class days.</Typography>}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setAction(null)} disabled={busy}>Done</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={actionOpen && action?.type === "pause"} onClose={() => !busy && setAction(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Put "{action ? title(action.item) : ""}" on hold</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Typography variant="body2">No classes and no reminders while it's on hold, e.g. during the instructor's vacation. Users get a push notification now.</Typography>
+            <TextField
+              type="date"
+              label="Back on (optional)"
+              helperText="The class restarts automatically on this day. Leave empty to resume it yourself later."
+              value={pauseUntil}
+              onChange={(event) => setPauseUntil(event.target.value)}
+              InputLabelProps={{ shrink: true }}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAction(null)} disabled={busy}>Back</Button>
+          <Button variant="contained" color="warning" startIcon={<NotificationsActiveOutlinedIcon />} disabled={busy} onClick={() => {
+            if (!action) return;
+            void runAction(`/api/admin/announcements/${action.item.id}/pause`, { until: pauseUntil }, "The class is on hold.").then((ok) => ok && setAction(null));
+          }}>Put on hold and notify</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={actionOpen && action?.type === "resume"} onClose={() => !busy && setAction(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Resume "{action ? title(action.item) : ""}"?</DialogTitle>
+        <DialogContent><Typography variant="body2">Classes and morning reminders start again on the usual schedule. Users get a push notification now.</Typography></DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAction(null)} disabled={busy}>Back</Button>
+          <Button variant="contained" color="success" startIcon={<NotificationsActiveOutlinedIcon />} disabled={busy} onClick={() => {
+            if (!action) return;
+            void runAction(`/api/admin/announcements/${action.item.id}/resume`, {}, "The class is running again.").then((ok) => ok && setAction(null));
+          }}>Resume and notify</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={actionOpen && action?.type === "end"} onClose={() => !busy && setAction(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Cancel the whole course?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            "{action ? title(action.item) : ""}" stops for good: no more reminders, and it disappears from the app. Users get one last push notification saying the course is cancelled.
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Just a break? Use "Put on hold" instead.</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAction(null)} disabled={busy}>Keep the course</Button>
+          <Button variant="contained" color="error" disabled={busy} onClick={() => {
+            if (!action) return;
+            void runAction(`/api/admin/announcements/${action.item.id}/end`, {}, "The course is cancelled.").then((ok) => ok && setAction(null));
+          }}>Cancel course and notify</Button>
         </DialogActions>
       </Dialog>
     </>

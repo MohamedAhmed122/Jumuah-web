@@ -18,10 +18,10 @@ import {
   Typography
 } from "@mui/material";
 import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import DeleteOutlineOutlinedIcon from "@mui/icons-material/DeleteOutlineOutlined";
 import EventAvailableOutlinedIcon from "@mui/icons-material/EventAvailableOutlined";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
+import BackToMosques from "../components/BackToMosques";
 import { api, Paged } from "../api/client";
 
 type Mosque = { id: string; name: string };
@@ -30,19 +30,28 @@ type JummahSchedule = {
   startDate?: string;
   endDate?: string;
   times: string[];
+  iqamaTimes?: string[];
 };
 
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 const serviceNames = ["First Jummah", "Second Jummah", "Third Jummah"];
 
-export default function JummahTimesPage() {
+type EmbeddedProps = {
+  /** Inside the mosque page: fixed mosque, no title/picker/back link, never touches the URL. */
+  mosqueId?: string;
+  embedded?: boolean;
+  onSaved?: () => void;
+}
+
+export default function JummahTimesPage({ mosqueId: fixedMosqueId, embedded = false, onSaved }: EmbeddedProps = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [mosques, setMosques] = useState<Mosque[]>([]);
-  const [mosqueId, setMosqueId] = useState(searchParams.get("mosqueId") ?? "");
+  const [mosqueId, setMosqueId] = useState(fixedMosqueId ?? searchParams.get("mosqueId") ?? "");
   const [allFridays, setAllFridays] = useState(true);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [times, setTimes] = useState([""]);
+  const [iqamaTimes, setIqamaTimes] = useState([""]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [hasSavedSchedule, setHasSavedSchedule] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -51,6 +60,7 @@ export default function JummahTimesPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (embedded) return;
     void api.get<Paged<Mosque>>("/api/admin/mosques", { params: { pageSize: 100 } })
       .then(({ data }) => {
         setMosques(data.items);
@@ -78,6 +88,7 @@ export default function JummahTimesPage() {
         setStartDate(schedule?.startDate ?? "");
         setEndDate(schedule?.endDate ?? "");
         setTimes(schedule?.times?.length ? schedule.times : [""]);
+        setIqamaTimes((schedule?.times ?? [""]).map((_time, index) => schedule?.iqamaTimes?.[index] ?? ""));
         setHasSavedSchedule(Boolean(schedule));
       })
       .catch((requestError: any) => setError(requestError.response?.data?.message ?? "Jummah times could not be loaded."))
@@ -95,6 +106,13 @@ export default function JummahTimesPage() {
       if (!time) nextErrors[`time-${index}`] = "Required";
       else if (!timePattern.test(time)) nextErrors[`time-${index}`] = "Use HH:mm";
     });
+    const anyIqama = iqamaTimes.some(Boolean);
+    times.forEach((time, index) => {
+      const iqama = iqamaTimes[index] ?? "";
+      if (anyIqama && !iqama) nextErrors[`iqama-${index}`] = "Add an IQama for every Jummah, or none";
+      else if (iqama && !timePattern.test(iqama)) nextErrors[`iqama-${index}`] = "Use HH:mm";
+      else if (iqama && time && iqama <= time) nextErrors[`iqama-${index}`] = "Must be after the Jummah time";
+    });
     setFieldErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
   }
@@ -108,6 +126,7 @@ export default function JummahTimesPage() {
       const payload: JummahSchedule = {
         allFridays,
         times,
+        iqamaTimes: iqamaTimes.some(Boolean) ? iqamaTimes.slice(0, times.length) : [],
         ...(allFridays ? {} : { startDate, endDate })
       };
       const { data } = await api.put<{ jummahSchedule: JummahSchedule }>(`/api/admin/mosques/${mosqueId}/jummah-times`, payload);
@@ -115,8 +134,10 @@ export default function JummahTimesPage() {
       setStartDate(data.jummahSchedule.startDate ?? "");
       setEndDate(data.jummahSchedule.endDate ?? "");
       setTimes(data.jummahSchedule.times);
+      setIqamaTimes(data.jummahSchedule.times.map((_time, index) => data.jummahSchedule.iqamaTimes?.[index] ?? ""));
       setHasSavedSchedule(true);
       setMessage("Jummah schedule saved.");
+      onSaved?.();
     } catch (requestError: any) {
       setError(requestError.response?.data?.message ?? "Jummah schedule could not be saved.");
     } finally {
@@ -129,16 +150,22 @@ export default function JummahTimesPage() {
     setFieldErrors((current) => ({ ...current, [`time-${index}`]: "" }));
   }
 
+  function updateIqama(index: number, value: string) {
+    setIqamaTimes((current) => current.map((time, timeIndex) => timeIndex === index ? value : time));
+    setFieldErrors((current) => ({ ...current, [`iqama-${index}`]: "" }));
+  }
+
   function removeTime(index: number) {
     setTimes((current) => current.filter((_time, timeIndex) => timeIndex !== index));
+    setIqamaTimes((current) => current.filter((_time, timeIndex) => timeIndex !== index));
     setFieldErrors({});
   }
 
   return (
     <>
-      <Button component={Link} to="/mosques" startIcon={<ArrowBackOutlinedIcon />} sx={{ mb: 1 }}>
-        Back to mosques
-      </Button>
+      {!embedded && (
+        <>
+      <BackToMosques />
       <Stack direction={{ xs: "column", md: "row" }} alignItems={{ xs: "stretch", md: "flex-end" }} justifyContent="space-between" spacing={2} sx={{ mb: 3 }}>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="h4" sx={{ fontWeight: 700, fontSize: { xs: "2rem", sm: "2.125rem" } }}>Jummah Times</Typography>
@@ -159,6 +186,8 @@ export default function JummahTimesPage() {
           </Select>
         </FormControl>
       </Stack>
+        </>
+      )}
 
       {message && <Alert severity="success" onClose={() => setMessage("")} sx={{ mb: 2 }}>{message}</Alert>}
       {error && <Alert severity="error" onClose={() => setError("")} sx={{ mb: 2 }}>{error}</Alert>}
@@ -246,6 +275,16 @@ export default function JummahTimesPage() {
                     error={Boolean(fieldErrors[`time-${index}`])}
                     helperText={fieldErrors[`time-${index}`] ?? "Jummah start time"}
                   />
+                  <TextField
+                    fullWidth
+                    type="time"
+                    label="IQama (optional)"
+                    value={iqamaTimes[index] ?? ""}
+                    onChange={(event) => updateIqama(index, event.target.value)}
+                    InputLabelProps={{ shrink: true }}
+                    error={Boolean(fieldErrors[`iqama-${index}`])}
+                    helperText={fieldErrors[`iqama-${index}`] || "Lets the TV count down to the IQama"}
+                  />
                   {times.length > 1 && (
                     <IconButton aria-label={`Remove ${serviceNames[index]}`} color="error" onClick={() => removeTime(index)} sx={{ mt: { sm: 0.75 }, alignSelf: { xs: "flex-end", sm: "auto" } }}>
                       <DeleteOutlineOutlinedIcon />
@@ -260,7 +299,7 @@ export default function JummahTimesPage() {
                 variant="outlined"
                 startIcon={<AddOutlinedIcon />}
                 disabled={times.length >= 3}
-                onClick={() => setTimes((current) => [...current, ""])}
+                onClick={() => { setTimes((current) => [...current, ""]); setIqamaTimes((current) => [...current, ""]); }}
                 sx={{ width: { xs: "100%", sm: "auto" } }}
               >
                 {times.length === 1 ? "Add second Jummah" : "Add third Jummah"}

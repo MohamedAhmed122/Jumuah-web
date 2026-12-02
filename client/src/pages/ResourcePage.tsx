@@ -1,18 +1,13 @@
 import { ChangeEvent, useEffect, useMemo, useState } from "react";
-import { Alert, Autocomplete, Avatar, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, InputLabel, List, ListItemButton, ListItemIcon, ListItemText, MenuItem, Paper, Select, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography } from "@mui/material";
-import AccessTimeOutlinedIcon from "@mui/icons-material/AccessTimeOutlined";
-import CampaignOutlinedIcon from "@mui/icons-material/CampaignOutlined";
-import CalendarMonthOutlinedIcon from "@mui/icons-material/CalendarMonthOutlined";
-import EventAvailableOutlinedIcon from "@mui/icons-material/EventAvailableOutlined";
-import MosqueOutlinedIcon from "@mui/icons-material/MosqueOutlined";
-import NotificationsActiveOutlinedIcon from "@mui/icons-material/NotificationsActiveOutlined";
-import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
-import TodayOutlinedIcon from "@mui/icons-material/TodayOutlined";
-import { useNavigate } from "react-router-dom";
+import { Alert, Autocomplete, Avatar, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, InputLabel, MenuItem, Paper, Select, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography } from "@mui/material";
 import { api, Paged, uploadImage } from "../api/client";
 import PlaceAutocomplete, { type PlaceOption } from "../components/PlaceAutocomplete";
 import RichTextHtmlEditor from "../components/RichTextHtmlEditor";
 import { FieldConfig, resources, type Lang } from "./resourceConfig";
+import { useAuth } from "../auth";
+
+/** Fields only main admins may change; the server ignores them for mosque staff. */
+const adminOnlyFields = new Set(["isActive", "sortOrder"]);
 
 type Row = Record<string, any>;
 type ReferenceOptions = Record<string, Array<{ value: string; label: string }>>;
@@ -62,15 +57,18 @@ function hasCoordinates(row: Row) {
 }
 
 export default function ResourcePage({ resource }: { resource: string }) {
-  const navigate = useNavigate();
-  const config = resources[resource];
+  const { isAdmin } = useAuth();
+  const baseConfig = resources[resource];
+  const config = useMemo(
+    () => (isAdmin || !baseConfig ? baseConfig : { ...baseConfig, fields: baseConfig.fields.filter((field) => !adminOnlyFields.has(field.name)) }),
+    [baseConfig, isAdmin]
+  );
   const languages = allLanguages.filter((language) => (config?.languages ?? ["en", "ru"]).includes(language.value));
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<Row | null>(null);
-  const [settingsMosque, setSettingsMosque] = useState<Row | null>(null);
   const [error, setError] = useState("");
   const [referenceOptions, setReferenceOptions] = useState<ReferenceOptions>({});
   const [activeLang, setActiveLang] = useState<Lang>("en");
@@ -149,7 +147,7 @@ export default function ResourcePage({ resource }: { resource: string }) {
               <input hidden type="file" accept="application/json" onChange={(event) => event.target.files?.[0] && void importQuiz(event.target.files[0])} />
             </Button>
           )}
-          <Button variant="contained" onClick={openCreate} sx={{ width: { xs: "100%", sm: "auto" } }}>Create</Button>
+          {isAdmin && <Button variant="contained" onClick={openCreate} sx={{ width: { xs: "100%", sm: "auto" } }}>Create</Button>}
         </Stack>
       </Stack>
 
@@ -185,69 +183,17 @@ export default function ResourcePage({ resource }: { resource: string }) {
                   </TableCell>
                 ))}
                 <TableCell align="right">
-                  {resource === "mosques" && (
-                    <Button
-                      size="small"
-                      startIcon={<SettingsOutlinedIcon />}
-                      onClick={() => setSettingsMosque(row)}
-                    >
-                      Settings
-                    </Button>
-                  )}
                   <Button size="small" onClick={() => {
                     setActiveLang("en");
                     setEditing(row);
                   }}>Edit</Button>
-                  <Button size="small" color="error" onClick={() => void remove(row)}>Delete</Button>
+                  {isAdmin && <Button size="small" color="error" onClick={() => void remove(row)}>Delete</Button>}
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </Paper>
-
-      <Dialog open={Boolean(settingsMosque)} onClose={() => setSettingsMosque(null)} maxWidth="sm" fullWidth sx={{ "& .MuiDialog-paper": { m: { xs: 1, sm: 4 }, width: { xs: "calc(100% - 16px)", sm: "100%" } } }}>
-        <DialogTitle sx={{ pb: 1 }}>Mosque settings</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {settingsMosque?.name ?? "Mosque"}
-          </Typography>
-          <List disablePadding sx={{ display: "grid", gap: 1.25 }}>
-            {[
-              { label: "Mosque Prayer Times", icon: <MosqueOutlinedIcon />, path: "/prayer-times" },
-              { label: "IQama Times", icon: <AccessTimeOutlinedIcon />, path: "/iqama-times" },
-              { label: "Jummah Times", icon: <TodayOutlinedIcon />, path: "/jummah-times" },
-              { label: "Calendar", icon: <CalendarMonthOutlinedIcon />, path: "/calendar" },
-              { label: "Announcements", icon: <CampaignOutlinedIcon />, path: "/announcements" },
-              { label: "Events", icon: <EventAvailableOutlinedIcon />, path: "/events" },
-              { label: "Notifications", icon: <NotificationsActiveOutlinedIcon />, path: "/notifications" }
-            ].map((option) => (
-              <Paper
-                component="li"
-                variant="outlined"
-                key={option.label}
-                sx={{ listStyle: "none", overflow: "hidden", borderLeft: 3, borderLeftColor: "primary.main" }}
-              >
-                <ListItemButton
-                  disabled={!option.path}
-                  onClick={() => {
-                    if (!option.path || !settingsMosque) return;
-                    setSettingsMosque(null);
-                    navigate(`${option.path}?mosqueId=${settingsMosque.id}`);
-                  }}
-                  sx={{ minHeight: 64, px: 2, py: 1.25, "&.Mui-disabled": { opacity: 1 } }}
-                >
-                  <ListItemIcon sx={{ color: "primary.main", minWidth: 42 }}>{option.icon}</ListItemIcon>
-                  <ListItemText primary={option.label} />
-                </ListItemButton>
-              </Paper>
-            ))}
-          </List>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setSettingsMosque(null)}>Close</Button>
-        </DialogActions>
-      </Dialog>
 
       <Dialog open={Boolean(editing)} onClose={() => setEditing(null)} maxWidth="md" fullWidth sx={{ "& .MuiDialog-paper": { m: { xs: 1, sm: 4 }, width: { xs: "calc(100% - 16px)", sm: "100%" } } }}>
         <DialogTitle>{editing?.id ? "Edit" : "Create"} {config.title}</DialogTitle>
@@ -364,7 +310,7 @@ function FieldEditor({
             {...params}
             label={field.label}
             required={field.required}
-            helperText="Search the list or type a Lithuanian city that is not included."
+            helperText={field.helperText ?? "Search the list or type a Lithuanian city that is not included."}
           />
         )}
       />

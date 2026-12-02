@@ -10,6 +10,18 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+api.interceptors.response.use(undefined, (error) => {
+  const status = error.response?.status;
+  const url: string = error.config?.url ?? "";
+  // Session is no longer valid (expired token, deactivated account or mosque): sign out.
+  const sessionInvalid = status === 401 || (status === 403 && url.endsWith("/api/admin/me"));
+  if (sessionInvalid && !url.endsWith("/api/admin/auth/login") && localStorage.getItem("adminToken")) {
+    localStorage.removeItem("adminToken");
+    window.location.assign("/login");
+  }
+  return Promise.reject(error);
+});
+
 export type Paged<T> = {
   items: T[];
   total: number;

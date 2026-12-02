@@ -3,6 +3,8 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { CssBaseline, ThemeProvider, createTheme } from "@mui/material";
 import AppLayout from "./components/AppLayout";
+import { AuthProvider, hasAccess, useAuth } from "./auth";
+import { pageAccess } from "./navigation";
 import CalendarPage from "./pages/CalendarPage";
 import LoginPage from "./pages/LoginPage";
 import DashboardPage from "./pages/DashboardPage";
@@ -15,6 +17,11 @@ import EventsPage from "./pages/EventsPage";
 import NotificationsPage from "./pages/NotificationsPage";
 import PushRegistrationsPage from "./pages/PushRegistrationsPage";
 import ImportPage from "./pages/ImportPage";
+import UsersPage from "./pages/UsersPage";
+import MosquesPage, { MosqueCreatePage } from "./pages/MosquesPage";
+import MosqueHubPage from "./pages/MosqueHubPage";
+import BusinessesPage from "./pages/BusinessesPage";
+import BusinessCategoriesPage from "./pages/BusinessCategoriesPage";
 
 const theme = createTheme({
   palette: {
@@ -26,8 +33,16 @@ const theme = createTheme({
 });
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
-  return localStorage.getItem("adminToken") ? <>{children}</> : <Navigate to="/login" replace />;
+  return localStorage.getItem("adminToken") ? <AuthProvider>{children}</AuthProvider> : <Navigate to="/login" replace />;
 }
+
+/** Redirects to the dashboard when the signed-in role or permissions do not allow this page. */
+function Guarded({ path, children }: { path: string; children: React.ReactNode }) {
+  const auth = useAuth();
+  return hasAccess(auth, pageAccess(path)) ? <>{children}</> : <Navigate to="/" replace />;
+}
+
+const guarded = (path: string, element: React.ReactNode) => <Guarded path={path}>{element}</Guarded>;
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
@@ -45,19 +60,22 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             }
           >
             <Route index element={<DashboardPage />} />
-            <Route path="calendar" element={<CalendarPage />} />
-            <Route path="users" element={<ResourcePage resource="users" />} />
-            <Route path="mosques" element={<ResourcePage resource="mosques" />} />
-            <Route path="prayer-times" element={<PrayerTimesPage />} />
-            <Route path="iqama-times" element={<IqamaTimesPage />} />
-            <Route path="jummah-times" element={<JummahTimesPage />} />
-            <Route path="halal-places" element={<ResourcePage resource="halal-places" />} />
-            <Route path="announcements" element={<AnnouncementsPage />} />
-            <Route path="events" element={<EventsPage />} />
-            <Route path="notifications" element={<NotificationsPage />} />
-            <Route path="quiz-questions" element={<ResourcePage resource="quiz-questions" />} />
-            <Route path="push-registrations" element={<PushRegistrationsPage />} />
-            <Route path="import" element={<ImportPage />} />
+            <Route path="calendar" element={guarded("/calendar", <CalendarPage />)} />
+            <Route path="users" element={guarded("/users", <UsersPage />)} />
+            <Route path="mosques" element={guarded("/mosques", <MosquesPage />)} />
+            <Route path="mosques/new" element={guarded("/mosques/new", <MosqueCreatePage />)} />
+            <Route path="mosques/:id" element={guarded("/mosques", <MosqueHubPage />)} />
+            <Route path="prayer-times" element={guarded("/prayer-times", <PrayerTimesPage />)} />
+            <Route path="iqama-times" element={guarded("/iqama-times", <IqamaTimesPage />)} />
+            <Route path="jummah-times" element={guarded("/jummah-times", <JummahTimesPage />)} />
+            <Route path="halal-places" element={guarded("/halal-places", <BusinessesPage />)} />
+            <Route path="business-categories" element={guarded("/business-categories", <BusinessCategoriesPage />)} />
+            <Route path="announcements" element={guarded("/announcements", <AnnouncementsPage />)} />
+            <Route path="events" element={guarded("/events", <EventsPage />)} />
+            <Route path="notifications" element={guarded("/notifications", <NotificationsPage />)} />
+            <Route path="quiz-questions" element={guarded("/quiz-questions", <ResourcePage resource="quiz-questions" />)} />
+            <Route path="push-registrations" element={guarded("/push-registrations", <PushRegistrationsPage />)} />
+            <Route path="import" element={guarded("/import", <ImportPage />)} />
           </Route>
         </Routes>
       </BrowserRouter>

@@ -289,7 +289,13 @@ Rules:
 - Return an empty array if no admin-managed prayer times exist for the range.
 - The mobile app will fall back to local calculated prayer times for dates missing from this response.
 
+### Mosque details
+
+Mosques may also return contact links, `facilities`, `khutbahLanguages`, `donation`, `openingHours` and a description localized by `lang` (still a string). See section 9 of `changes.md`.
+
 ### Get Halal Places
+
+Halal places are now **businesses** (halal food and Muslim-owned services) with admin-managed categories in a Food and an Others tab. Without the new `section`/`categoryId` parameters this endpoint returns the original Food-only response. See section 8 of `changes.md` for `section`, `categoryId`, `GET /api/locations/business-categories` and the new fields.
 
 ```http
 GET /api/locations/halal?lang=en
@@ -348,6 +354,8 @@ Rules:
 - Sort newest first by `date`.
 
 The legacy single-mosque form remains valid: `?mosqueId=:id&lang=en`.
+
+Announcements have a `kind`: `general` (one-time) or `class` (a weekly class with `classSchedule`, `classStatus`, `pausedUntil`, `cancelledDates` and `nextSession`). Cancelled or finished classes are not returned. See section 6 of `changes.md` for the fields, push `reason` values and the admin class actions. Announcements can also carry TV fields (`category`, `detailTags`, `excerpt`), a `displayOrder` and a `visibleFrom`/`visibleUntil` window. Past events drop out of the feed automatically, and the feed is ordered pinned → `displayOrder` → newest `date`. See section 7 of `changes.md`, which also covers the IQama and timetable rules, optional Isha, Jumu'ah `iqamaTimes` and mosque `timezone`.
 
 ### Get Announcement By ID
 
@@ -610,7 +618,9 @@ Fields:
 
 - `email: string`
 - `passwordHash: string`
-- `role: 'admin'`
+- `role: 'admin' | 'manager' | 'assistant'`
+- `mosqueId?: ObjectId` (required for `manager` and `assistant`)
+- `permissions: string[]` (assistant feature grants; see Staff roles)
 - `isActive: boolean`
 - `createdBy?: ObjectId`
 - `lastLoginAt?: Date`
@@ -621,19 +631,56 @@ Rules:
 
 - There is no public signup/register endpoint.
 - The first admin user is created by a seed/bootstrap script.
-- After bootstrap, new admin users are created manually from the protected admin panel by an existing logged-in admin.
-- Only users with `role === 'admin'` and `isActive === true` may access the admin panel or admin API.
+- After bootstrap, new staff accounts are created manually from the protected admin panel: main admins create any account, mosque managers create assistants for their own mosque.
+- Only users with `isActive === true` may access the admin panel or admin API. Managers and assistants are also blocked while their mosque is inactive.
 - Passwords must be hashed with bcrypt or argon2.
 - Never return `passwordHash` from any API response.
 
 ## Admin API
 
-All admin routes require JWT auth except login. The JWT must include the admin user id and role. Every protected admin request must verify:
+All admin routes require JWT auth except login. The JWT includes the user id and role. Every protected admin request must verify:
 
 - token is valid
 - user still exists
 - user is active
-- user role is `admin`
+- for managers and assistants: their mosque exists and is active
+
+Role, mosque and permissions are always read from the database on each request, so changes take effect immediately.
+
+### Staff roles
+
+| Role | Scope | Can manage |
+| --- | --- | --- |
+| `admin` (main admin) | All mosques | Everything, including creating mosques, mosque managers, business categories, every business, quiz, push registrations and CSV import. |
+| `manager` (mosque manager) | One mosque (`mosqueId`) | Every mosque feature below for their mosque, plus assistant accounts for their mosque. |
+| `assistant` | One mosque (`mosqueId`) | Only the features listed in `permissions`. Each granted feature allows view/create/edit/delete. |
+
+Mosque feature permissions: `mosque-profile`, `prayer-times`, `iqama-times`, `jummah-times`, `announcements`, `events`, `notifications`, `businesses`. The admin Calendar is available with `announcements` or `events`.
+
+Scoping rules for managers and assistants:
+
+- `GET /api/admin/mosques` returns only their mosque. `PUT /api/admin/mosques/:id` (requires `mosque-profile`) ignores `isActive` and `sortOrder`. Creating and deactivating mosques is admin-only.
+- Announcements, events and notifications are only visible when they target exactly their mosque. Items shared with other mosques remain admin-only. On create/update the audience is forced to their mosque, and a `locationMosqueId` at another mosque is rejected with 403.
+- Records outside their scope return 404. Features they lack, and admin-only routes, return 403.
+
+### Current user
+
+```http
+GET /api/admin/me
+```
+
+```json
+{
+  "id": "665f1c2a91f1d8c62bc00010",
+  "email": "manager@example.com",
+  "role": "manager",
+  "mosqueId": "665f1c2a91f1d8c62bc00001",
+  "mosqueName": "Vilnius Mosque",
+  "permissions": ["mosque-profile", "prayer-times", "iqama-times", "jummah-times", "announcements", "events", "notifications"]
+}
+```
+
+`permissions` is the effective list: all features for admins and managers, granted features for assistants.
 
 ### Auth
 
@@ -658,18 +705,19 @@ Response:
   "user": {
     "id": "665f1c2a91f1d8c62bc00010",
     "email": "admin@example.com",
-    "role": "admin"
+    "role": "admin",
+    "permissions": ["mosque-profile", "prayer-times", "iqama-times", "jummah-times", "announcements", "events", "notifications"]
   }
 }
 ```
 
-If login succeeds, update `lastLoginAt`.
+Manager and assistant logins also include `mosqueId`. If login succeeds, update `lastLoginAt`.
 
 No endpoint like `POST /api/admin/auth/register` should exist.
 
 ### Admin Users
 
-Only authenticated active admins can manage admin users.
+Main admins manage every account. Mosque managers can only list, create, edit and deactivate assistants of their own mosque (role and mosque are forced server-side). Assistants have no access.
 
 ```http
 GET    /api/admin/users
@@ -685,19 +733,22 @@ Create request:
 {
   "email": "new-admin@example.com",
   "password": "temporary-password",
-  "role": "admin",
+  "role": "assistant",
+  "mosqueId": "665f1c2a91f1d8c62bc00001",
+  "permissions": ["announcements", "events"],
   "isActive": true
 }
 ```
 
 Rules:
 
-- `role` currently supports only `admin`.
-- `email` must be unique.
+- `role` is `admin`, `manager` or `assistant`. `mosqueId` is required for `manager` and `assistant`. `permissions` is stored only for `assistant`.
+- `GET /api/admin/users` accepts optional `search`, `role` and `mosqueId` filters.
+- `email` must be unique; a duplicate returns HTTP 409.
 - `password` is required on create.
 - On update, password is optional; if provided, hash and replace it.
 - `DELETE` may hard-delete or deactivate, but deactivation is preferred.
-- An admin should not be able to deactivate/delete their own account unless another active admin remains.
+- An admin should not be able to deactivate, delete or demote their own account unless another active admin remains.
 
 ### Admin CRUD Routes
 
@@ -880,12 +931,13 @@ Show cards for:
 
 Features:
 
-- accessible only after admin login
-- table with email, role, active status, last login, created date
-- create admin user manually
-- edit email, active status, and password
+- main admins see it as **Users**; mosque managers see it as **Assistants** (their mosque only)
+- table with email, role, mosque, feature access, active status, last login
+- main admins create main admins, mosque managers and assistants for any mosque
+- mosque managers create assistants and pick their features with one checkbox per feature
+- edit email, password, active status, and (admins) role and mosque
 - no public user registration
-- role select currently has only `admin`
+- the Mosques > Settings dialog links to a mosque's managers and assistants
 - prevent deleting/deactivating the final active admin account
 - do not display password hashes
 

@@ -2,9 +2,13 @@ import { Router } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { Announcement } from "../models/Announcement.js";
+import { announcementVisibilityConditions, compareAnnouncements } from "../utils/announcementFeed.js";
+import { athanTime } from "../utils/iqamaRules.js";
+import { effectiveClassStatus, localParts, nextClassSession, type ScheduledAnnouncement } from "../utils/classSchedule.js";
 import { Event } from "../models/Event.js";
 import { EventAttendance } from "../models/EventAttendance.js";
 import { HalalPlace } from "../models/HalalPlace.js";
+import { BusinessCategory } from "../models/BusinessCategory.js";
 import { Mosque } from "../models/Mosque.js";
 import { MosquePrayerTime } from "../models/MosquePrayerTime.js";
 import { Notification } from "../models/Notification.js";
@@ -35,20 +39,73 @@ function localizedOptions(value: LocalizedOptionsLike | undefined, lang: Lang) {
   return value[lang] || value.en || [];
 }
 
-export function serializeAnnouncement(doc: unknown, lang: Lang) {
-  const item = toJson(doc) as Record<string, unknown>;
-  return {
-    ...item,
+export function serializeAnnouncement(doc: unknown, lang: Lang, now = new Date()) {
+  const { lastReminderKey: _internal, ...item } = toJson(doc) as Record<string, unknown>;
+  const { excerpt, category, detailTags, ...rest } = item;
+  const localizedExcerpt = excerpt ? localizedText(excerpt as LocalizedStringLike, lang) : "";
+  const localizedCategory = category ? localizedText(category as LocalizedStringLike, lang) : "";
+  const localizedTags = Array.isArray(detailTags)
+    ? detailTags.map((tag) => localizedText(tag as LocalizedStringLike, lang)).filter(Boolean)
+    : [];
+  const base = {
+    ...rest,
+    kind: (item.kind as string | undefined) ?? "general",
     title: localizedText(item.title as LocalizedStringLike, lang),
     descriptionHtml: localizedText(item.descriptionHtml as LocalizedStringLike, lang),
+    // TV fields are omitted when empty so the TV can use its own fallbacks.
+    ...(localizedExcerpt ? { excerpt: localizedExcerpt } : {}),
+    ...(localizedCategory ? { category: localizedCategory } : {}),
+    ...(localizedTags.length ? { detailTags: localizedTags } : {}),
     lang
+  };
+  if (base.kind !== "class") {
+    const { classStatus: _status, cancelledDates: _cancelled, ...general } = base as Record<string, unknown>;
+    return general;
+  }
+  const scheduled = item as unknown as ScheduledAnnouncement;
+  const today = localParts(now).date;
+  return {
+    ...base,
+    classStatus: effectiveClassStatus(scheduled, today),
+    cancelledDates: (scheduled.cancelledDates ?? []).filter((cancelled) => cancelled.date >= today).map((cancelled) => cancelled.date),
+    nextSession: nextClassSession(scheduled, now)
   };
 }
 
-function serializeHalalPlace(doc: unknown, lang: Lang) {
-  const item = toJson(doc) as Record<string, unknown>;
+/** Published, inside its visibility window, not a past event, not a finished course. */
+function publicAnnouncementFilter(now: Date) {
+  return { status: "published", ...activeClassFilter(now), $and: announcementVisibilityConditions(now) };
+}
+
+/** Courses that are cancelled or past their last day are no longer shown in the app. */
+function activeClassFilter(now: Date) {
+  const today = localParts(now).date;
   return {
-    ...item,
+    $nor: [
+      { kind: "class", classStatus: "ended" },
+      { kind: "class", "classSchedule.endDate": { $lt: today } }
+    ]
+  };
+}
+
+type PublicCategory = { id: string; name: LocalizedStringLike; section: "food" | "other"; sortOrder: number };
+
+async function activeBusinessCategories(): Promise<PublicCategory[]> {
+  const categories = await BusinessCategory.find({ isActive: true }).sort({ section: 1, sortOrder: 1, "name.en": 1 }).lean();
+  return categories.map((category) => ({ id: String(category._id), name: category.name, section: category.section, sortOrder: category.sortOrder }));
+}
+
+function serializeHalalPlace(doc: unknown, lang: Lang, categories: PublicCategory[] = []) {
+  const item = toJson(doc) as Record<string, unknown>;
+  const ids = ((item.categoryIds as unknown[] | undefined) ?? []).map(String);
+  const own = categories.filter((category) => ids.includes(category.id));
+  const { ownerMosqueId: _owner, ...rest } = item;
+  return {
+    ...rest,
+    categoryIds: own.map((category) => category.id),
+    categories: own.map((category) => ({ id: category.id, name: localizedText(category.name, lang), section: category.section })),
+    sections: (["food", "other"] as const).filter((section) => own.some((category) => category.section === section)),
+    locationType: item.locationType ?? "shop",
     descriptionHtml: localizedText(item.descriptionHtml as LocalizedStringLike, lang)
   };
 }
@@ -101,13 +158,33 @@ publicRouter.get("/health", (_req, res) => {
   res.json({ ok: true, service: "jumuah-api" });
 });
 
+/** Old one-string descriptions are returned as-is; { en, ru, lt } ones in the requested language (English fallback). */
+export function serializeMosque(mosque: Record<string, unknown>, lang: Lang) {
+  const { descriptionHtml, donation, ...rest } = mosque;
+  const note = (donation as { note?: LocalizedStringLike } | undefined)?.note;
+  const localizedNote = note ? localizedText(note, lang) : "";
+  return {
+    ...rest,
+    ...(descriptionHtml != null ? { descriptionHtml: localizedText(descriptionHtml as LocalizedStringLike, lang) } : {}),
+    ...(donation ? { donation: { ...(donation as Record<string, unknown>), ...(localizedNote ? { note: localizedNote } : { note: undefined }) } } : {}),
+    timezone: (mosque.timezone as string | undefined) || "Europe/Vilnius"
+  };
+}
+
 publicRouter.get("/locations/mosques", asyncHandler(async (req, res) => {
   const query = z.object({ city: z.string().trim().min(1).optional(), lang: langSchema.optional() }).parse(req.query);
   const filter: Record<string, unknown> = { isActive: true };
   if (query.city) filter.city = exactCaseInsensitiveRegex(query.city);
   const mosques = await Mosque.find(filter).sort({ sortOrder: 1, name: 1 });
-  res.json(toJsonList(mosques));
+  const lang = normalizeLang(query.lang);
+  res.json(toJsonList(mosques).map((mosque) => serializeMosque(mosque as Record<string, unknown>, lang)));
 }));
+
+/** Days without a fixed time (stored as "--:--" by older imports) omit that prayer instead of sending a placeholder. */
+function withoutMissingTimes(row: Record<string, unknown>) {
+  const times = Object.fromEntries(Object.entries((row.times ?? {}) as Record<string, string>).filter(([, value]) => athanTime(value)));
+  return { ...row, times };
+}
 
 publicRouter.get("/locations/mosques/:id/prayer-times", asyncHandler(async (req, res) => {
   const params = z.object({ id: objectIdSchema }).parse(req.params);
@@ -116,7 +193,7 @@ publicRouter.get("/locations/mosques/:id/prayer-times", asyncHandler(async (req,
     mosqueId: params.id,
     date: { $gte: query.from, $lte: query.to }
   }).sort({ date: 1 });
-  res.json(toJsonList(items));
+  res.json(toJsonList(items).map(withoutMissingTimes));
 }));
 
 publicRouter.get("/locations/halal", asyncHandler(async (req, res) => {
@@ -125,15 +202,47 @@ publicRouter.get("/locations/halal", asyncHandler(async (req, res) => {
     category: z.enum(["restaurant", "grocery", "fast_food", "supermarket_halal"]).optional(),
     foodCategory: z.string().trim().min(1).optional(),
     country: z.string().trim().min(1).optional(),
-    city: z.string().trim().min(1).optional()
+    city: z.string().trim().min(1).optional(),
+    // New app: "food" tab, "other" tab, or everything. Without it the old (Food-only) response is kept.
+    section: z.enum(["food", "other", "all"]).optional(),
+    categoryId: objectIdSchema.optional()
   }).parse(req.query);
-  const filter: Record<string, unknown> = { isActive: true };
-  if (query.category) filter.category = query.category;
-  if (query.foodCategory) filter.foodCategories = query.foodCategory;
-  if (query.country) filter.country = query.country;
-  if (query.city) filter.city = query.city;
-  const places = await HalalPlace.find(filter).sort({ sortOrder: 1, name: 1 });
-  res.json(places.map((place) => serializeHalalPlace(place, normalizeLang(query.lang))));
+  const categories = await activeBusinessCategories();
+  const conditions: Record<string, unknown>[] = [{ isActive: true }];
+  const inSection = (section: "food" | "other") => ({
+    categoryIds: { $in: categories.filter((category) => category.section === section).map((category) => new mongoose.Types.ObjectId(category.id)) }
+  });
+  if (query.section === "food" || query.section === "other") conditions.push(inSection(query.section));
+  if (!query.section && !query.categoryId) {
+    // Shipped app: only map-able Food places, exactly as before.
+    conditions.push({ $or: [inSection("food"), { category: { $exists: true } }] }, { lat: { $ne: null } }, { lng: { $ne: null } });
+  }
+  if (query.categoryId) conditions.push({ categoryIds: new mongoose.Types.ObjectId(query.categoryId) });
+  if (query.category) conditions.push({ category: query.category });
+  if (query.foodCategory) conditions.push({ foodCategories: query.foodCategory });
+  if (query.country) conditions.push({ country: query.country });
+  if (query.city) conditions.push({ $or: [{ city: query.city }, { serviceCities: query.city }, { serviceAllLithuania: true }] });
+  const places = await HalalPlace.find({ $and: conditions }).sort({ sortOrder: 1, name: 1 });
+  const lang = normalizeLang(query.lang);
+  res.json(places.map((place) => serializeHalalPlace(place, lang, categories)));
+}));
+
+publicRouter.get("/locations/business-categories", asyncHandler(async (req, res) => {
+  const query = z.object({ lang: langSchema.optional(), section: z.enum(["food", "other"]).optional() }).parse(req.query);
+  const lang = normalizeLang(query.lang);
+  const categories = (await activeBusinessCategories()).filter((category) => !query.section || category.section === query.section);
+  const counts = await HalalPlace.aggregate<{ _id: mongoose.Types.ObjectId; count: number }>([
+    { $match: { isActive: true } },
+    { $unwind: "$categoryIds" },
+    { $group: { _id: "$categoryIds", count: { $sum: 1 } } }
+  ]);
+  const countById = new Map(counts.map((entry) => [String(entry._id), entry.count]));
+  res.json(categories.map((category) => ({
+    id: category.id,
+    name: localizedText(category.name, lang),
+    section: category.section,
+    businessCount: countById.get(category.id) ?? 0
+  })));
 }));
 
 publicRouter.get("/locations/halal/categories", asyncHandler(async (_req, res) => {
@@ -149,15 +258,10 @@ publicRouter.get("/community/announcements", asyncHandler(async (req, res) => {
   const lang = normalizeLang(query.lang);
   const now = new Date();
   await removeExpiredAnnouncements();
-  const announcements = await Announcement.find({
-    status: "published",
+  const announcements = (await Announcement.find({
     mosqueIds: communityMosqueFilter(query.mosqueIds),
-    $or: [
-      { hideAfterEndDate: { $ne: true } },
-      { endDate: { $gt: now } },
-      { endDate: { $exists: false } }
-    ]
-  }).sort({ isPinned: -1, createdAt: -1 });
+    ...publicAnnouncementFilter(now)
+  })).sort(compareAnnouncements);
   res.json(announcements.map((announcement) => serializeAnnouncement(announcement, lang)));
 }));
 
@@ -168,13 +272,8 @@ publicRouter.get("/community/announcements/:id", asyncHandler(async (req, res) =
   await removeExpiredAnnouncements();
   const announcement = await Announcement.findOne({
     _id: id,
-    status: "published",
     mosqueIds: query.mosqueId,
-    $or: [
-      { hideAfterEndDate: { $ne: true } },
-      { endDate: { $gt: new Date() } },
-      { endDate: { $exists: false } }
-    ]
+    ...publicAnnouncementFilter(new Date())
   });
   if (!announcement) throw new HttpError(404, "Announcement not found");
   res.json(serializeAnnouncement(announcement, lang));
