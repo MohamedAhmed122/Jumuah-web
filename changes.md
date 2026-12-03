@@ -791,7 +791,7 @@ The response adds these fields:
   - a mobile service needs cities, or "all of Lithuania"
   - links must be `https://` addresses
   - at most 6 gallery photos
-  - cuisines and average meal cost only apply to Restaurant
+  - tags (`foodCategories`) apply to Restaurant and Fast food; average meal cost only to Restaurant
 - **CSV import (`halal-places`):** a `categories` column (`|`-separated names in any language). The old `category` column still works. New columns: `locationType`, `serviceCities`, `serviceAllLithuania`, `website`, `instagram`, `facebook`, `whatsapp`, `gallery`, `ownerMosqueName`.
 - **Admin panel:**
   - **Businesses page:** Food and Others tabs, category chips, a city filter, "Show hidden", and cards.
@@ -874,3 +874,9 @@ The admin Mosques flow was rebuilt, and mosques gained optional profile details 
 - **New mosque:** the same form on its own page (`/mosques/new`). It opens the new mosque's page afterwards.
 - **Removed:** the old Settings dialog and the generic mosque table/form.
 - **Phones:** every mosque screen was checked at 390px wide, with no sideways scrolling.
+
+# 10. Tags for Fast food businesses
+
+- **Tags** are the existing `foodCategories` array (e.g. `["Pizza", "Kebab"]`); the admin panel now calls them "Tags" instead of "Cuisines".
+- They can now be set on **Fast food** businesses as well as Restaurants. Average meal cost is still Restaurant-only.
+- **Public API:** no shape changes. `foodCategories` is returned on Fast food places too, `GET /api/locations/halal?foodCategory=Pizza` matches them, and `GET /api/locations/halal/categories` now lists tags from Restaurant and Fast food places.

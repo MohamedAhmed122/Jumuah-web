@@ -32,6 +32,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 import StorefrontOutlinedIcon from "@mui/icons-material/StorefrontOutlined";
 import DirectionsCarOutlinedIcon from "@mui/icons-material/DirectionsCarOutlined";
+import LocalOfferOutlinedIcon from "@mui/icons-material/LocalOfferOutlined";
 import { api, uploadImage } from "../api/client";
 import { useAuth } from "../auth";
 import PlaceAutocomplete, { PlaceOption } from "./PlaceAutocomplete";
@@ -300,6 +301,14 @@ export default function BusinessEditor({ draft, categories, mosques, onChange, o
   const food = categories.filter((category) => category.section === "food");
   const other = categories.filter((category) => category.section === "other");
   const isRestaurant = categories.some((category) => category.legacyKey === "restaurant" && current.categoryIds.includes(category.id));
+  const hasFoodTags = categories.some((category) => (category.legacyKey === "restaurant" || category.legacyKey === "fast_food") && current.categoryIds.includes(category.id));
+  // Tags are case-insensitively unique, like the server stores them.
+  const setTags = (values: string[]) => patch({
+    foodCategories: values.map((item) => item.trim()).filter((item, index, list) => item && list.findIndex((other) => other.toLocaleLowerCase() === item.toLocaleLowerCase()) === index)
+  });
+  const tagSuggestions = restaurantFoodCategories
+    .filter((tag) => !current.foodCategories.some((item) => item.toLocaleLowerCase() === tag.toLocaleLowerCase()))
+    .slice(0, 10);
   const toggleCategory = (id: string) => patch({
     categoryIds: current.categoryIds.includes(id) ? current.categoryIds.filter((value) => value !== id) : [...current.categoryIds, id]
   });
@@ -395,6 +404,58 @@ export default function BusinessEditor({ draft, categories, mosques, onChange, o
             <Box>
               <Typography variant="body2" sx={{ fontWeight: 700, mb: 1 }}>Food tab</Typography>
               {categoryChips(food)}
+              {hasFoodTags && (
+                <Box sx={{ mt: 2, p: { xs: 1.5, sm: 2 }, borderRadius: 2, bgcolor: "action.hover", border: 1, borderColor: "divider" }}>
+                  <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+                    <LocalOfferOutlinedIcon fontSize="small" color="primary" />
+                    <Typography variant="body2" sx={{ fontWeight: 700 }}>Tags</Typography>
+                    {current.foodCategories.length > 0 && <Chip size="small" label={current.foodCategories.length} />}
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
+                    What people can find here, like Pizza or Kebab. Add as many as you like.
+                  </Typography>
+                  <Autocomplete
+                    multiple
+                    freeSolo
+                    fullWidth
+                    size="small"
+                    options={restaurantFoodCategories}
+                    filterSelectedOptions
+                    value={current.foodCategories}
+                    onChange={(_event, value) => setTags(value)}
+                    renderTags={(value, getTagProps) => value.map((option, index) => (
+                      <Chip {...getTagProps({ index })} key={option} size="small" color="primary" label={option} />
+                    ))}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        placeholder={current.foodCategories.length ? "Add another tag…" : "Type a tag and press Enter"}
+                        sx={{ bgcolor: "background.paper", borderRadius: 1 }}
+                      />
+                    )}
+                  />
+                  {tagSuggestions.length > 0 && (
+                    <Stack direction="row" gap={0.75} flexWrap="wrap" alignItems="center" sx={{ mt: 1.5 }}>
+                      <Typography variant="caption" color="text.secondary" sx={{ mr: 0.5 }}>Quick add:</Typography>
+                      {tagSuggestions.map((tag) => (
+                        <Chip key={tag} size="small" variant="outlined" icon={<AddIcon />} label={tag} onClick={() => setTags([...current.foodCategories, tag])} sx={{ bgcolor: "background.paper" }} />
+                      ))}
+                    </Stack>
+                  )}
+                  {isRestaurant && (
+                    <TextField
+                      size="small"
+                      label="Average meal (one person)"
+                      type="number"
+                      value={current.averageMealCost}
+                      onChange={(event) => patch({ averageMealCost: event.target.value })}
+                      InputProps={{ endAdornment: <InputAdornment position="end">€</InputAdornment> }}
+                      inputProps={{ min: 0, step: 0.5 }}
+                      sx={{ mt: 2, width: { xs: "100%", sm: 300 }, bgcolor: "background.paper", borderRadius: 1 }}
+                    />
+                  )}
+                </Box>
+              )}
             </Box>
             <Box>
               <Typography variant="body2" sx={{ fontWeight: 700, mb: 1 }}>Others tab (services)</Typography>
@@ -437,28 +498,6 @@ export default function BusinessEditor({ draft, categories, mosques, onChange, o
                 </Box>
               )}
             </Box>
-            {isRestaurant && (
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                <Autocomplete
-                  multiple
-                  freeSolo
-                  fullWidth
-                  options={restaurantFoodCategories}
-                  value={current.foodCategories}
-                  onChange={(_event, value) => patch({ foodCategories: value.map((item) => item.trim()).filter(Boolean) })}
-                  renderInput={(params) => <TextField {...params} label="Cuisines" placeholder="e.g. Kebab" helperText="Pick from the list or type your own" />}
-                />
-                <TextField
-                  label="Average meal (one person)"
-                  type="number"
-                  value={current.averageMealCost}
-                  onChange={(event) => patch({ averageMealCost: event.target.value })}
-                  InputProps={{ endAdornment: <InputAdornment position="end">€</InputAdornment> }}
-                  inputProps={{ min: 0, step: 0.5 }}
-                  sx={{ width: { sm: 220 } }}
-                />
-              </Stack>
-            )}
           </Section>
 
           <Section step={++step} title="Photos" hint="A cover photo is required. Add up to 6 more for the gallery.">

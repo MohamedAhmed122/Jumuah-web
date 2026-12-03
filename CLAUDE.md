@@ -48,7 +48,7 @@ It covers `server/src/utils/community.test.ts` (the community feed query schema,
 - Don't fix data with scripts or migrations. The user corrects data (IQama values, timetables) in the admin panel; code changes only the format of what's served.
 - Businesses (halal places and services) are stored in the `HalalPlace` model, with categories in `BusinessCategory`.
   - **Tabs:** `section` is `food` (the 4 fixed categories with a `legacyKey`, which can only be renamed) or `other` (admin-created).
-  - **Rules:** `businessData()` in `admin.ts` derives the old `category` and `hours` (`utils/business.ts`) and allows cuisines only for restaurants.
+  - **Rules:** `businessData()` in `admin.ts` derives the old `category` and `hours` (`utils/business.ts`) and allows tags (`foodCategories`) only for restaurants and fast food, and the average meal price only for restaurants.
   - **Startup:** `upgradeBusinessCategories()` (`services/businessMaintenance.ts`) runs at startup and in the seeds. It is idempotent and only links places that have no `categoryIds`.
   - **Old app:** `GET /locations/halal` without `section`/`categoryId` must keep returning the old Food-only response.
   - **Access:** staff with the `businesses` permission only see businesses whose `ownerMosqueId` is their mosque. Category writes are admin-only.

@@ -248,7 +248,7 @@ publicRouter.get("/locations/business-categories", asyncHandler(async (req, res)
 publicRouter.get("/locations/halal/categories", asyncHandler(async (_req, res) => {
   const categories = await HalalPlace.distinct("foodCategories", {
     isActive: true,
-    category: "restaurant"
+    category: { $in: ["restaurant", "fast_food"] }
   });
   res.json(categories.filter(Boolean).sort((a, b) => a.localeCompare(b)));
 }));

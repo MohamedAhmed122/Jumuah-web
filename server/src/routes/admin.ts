@@ -289,6 +289,8 @@ function businessData(body: z.infer<typeof businessSchema>, categories: Business
   const unknown = categoryIds.filter((id) => !categories.some((category) => category.id === id && category.isActive));
   if (unknown.length) throw new HttpError(400, "One of the chosen categories doesn't exist or was removed", "UNKNOWN_CATEGORY");
   const isRestaurant = categories.some((category) => categoryIds.includes(category.id) && category.legacyKey === "restaurant");
+  // Tags (stored as foodCategories, e.g. "Pizza", "Kebab") apply to restaurants and fast food.
+  const hasFoodTags = categories.some((category) => categoryIds.includes(category.id) && (category.legacyKey === "restaurant" || category.legacyKey === "fast_food"));
   const openingHours = body.openingHours
     ? Object.fromEntries(Object.entries(body.openingHours).filter(([, range]) => range)) as OpeningHours
     : undefined;
@@ -300,7 +302,7 @@ function businessData(body: z.infer<typeof businessSchema>, categories: Business
     ...body,
     categoryIds,
     category: legacyCategory(categoryIds, categories),
-    foodCategories: isRestaurant ? body.foodCategories.filter((item, index) => body.foodCategories.findIndex((other) => other.toLocaleLowerCase() === item.toLocaleLowerCase()) === index) : [],
+    foodCategories: hasFoodTags ? body.foodCategories.filter((item, index) => body.foodCategories.findIndex((other) => other.toLocaleLowerCase() === item.toLocaleLowerCase()) === index) : [],
     averageMealCost: isRestaurant ? body.averageMealCost : undefined,
     address: shop ? body.address ?? undefined : body.address || undefined,
     lat: shop || body.address ? body.lat : undefined,
