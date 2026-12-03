@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   Card,
+  CardActionArea,
   CardActions,
   CardContent,
   Chip,
@@ -30,6 +31,7 @@ import ScheduleOutlinedIcon from "@mui/icons-material/ScheduleOutlined";
 import { Link as RouterLink } from "react-router-dom";
 import { api, Paged } from "../api/client";
 import { useAuth } from "../auth";
+import BusinessAppPreview from "../components/BusinessAppPreview";
 import BusinessEditor, { Business, BusinessCategory, BusinessDraft, businessDraftFrom, newBusinessDraft } from "../components/BusinessEditor";
 import { lithuanianCities } from "./resourceConfig";
 import { weekdayOptions } from "./announcementTypes";
@@ -65,6 +67,7 @@ export default function BusinessesPage() {
   const [city, setCity] = useState("");
   const [showHidden, setShowHidden] = useState(false);
   const [draft, setDraft] = useState<BusinessDraft | null>(null);
+  const [preview, setPreview] = useState<Business | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -162,6 +165,7 @@ export default function BusinessesPage() {
           return (
             <Grid item xs={12} sm={6} lg={4} key={item.id}>
               <Card sx={{ height: "100%", display: "flex", flexDirection: "column", opacity: item.isActive ? 1 : 0.6 }}>
+                <CardActionArea onClick={() => setPreview(item)} sx={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "stretch", justifyContent: "flex-start" }}>
                 <Box sx={{ position: "relative", height: 140, bgcolor: "action.hover" }}>
                   {item.image && <Box component="img" src={item.image} alt="" sx={{ width: "100%", height: "100%", objectFit: "cover" }} />}
                   <Stack direction="row" spacing={0.5} sx={{ position: "absolute", top: 8, left: 8 }}>
@@ -199,7 +203,9 @@ export default function BusinessesPage() {
                     )}
                   </Stack>
                 </CardContent>
+                </CardActionArea>
                 <CardActions>
+                  <Button size="small" onClick={() => setPreview(item)}>View in app</Button>
                   <Button size="small" onClick={() => setDraft(businessDraftFrom(item))}>Edit</Button>
                   {item.isActive && <Button size="small" color="error" onClick={() => void hide(item)}>Hide</Button>}
                 </CardActions>
@@ -217,6 +223,13 @@ export default function BusinessesPage() {
           <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setDraft(newBusinessDraft(categoryId ? [categoryId] : []))}>New business</Button>
         </Paper>
       )}
+
+      <BusinessAppPreview
+        business={preview}
+        categories={categories}
+        onClose={() => setPreview(null)}
+        onEdit={(item) => { setPreview(null); setDraft(businessDraftFrom(item)); }}
+      />
 
       <BusinessEditor
         draft={draft}
