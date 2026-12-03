@@ -32,6 +32,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { api, Paged } from "../api/client";
 import { useAuth } from "../auth";
 import BusinessAppPreview from "../components/BusinessAppPreview";
+import BusinessConsentDialog from "../components/BusinessConsentDialog";
 import BusinessEditor, { Business, BusinessCategory, BusinessDraft, businessDraftFrom, newBusinessDraft } from "../components/BusinessEditor";
 import { lithuanianCities } from "./resourceConfig";
 import { weekdayOptions } from "./announcementTypes";
@@ -68,6 +69,7 @@ export default function BusinessesPage() {
   const [showHidden, setShowHidden] = useState(false);
   const [draft, setDraft] = useState<BusinessDraft | null>(null);
   const [preview, setPreview] = useState<Business | null>(null);
+  const [consentFor, setConsentFor] = useState<{ business: Business; justCreated: boolean } | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -170,6 +172,9 @@ export default function BusinessesPage() {
                   {item.image && <Box component="img" src={item.image} alt="" sx={{ width: "100%", height: "100%", objectFit: "cover" }} />}
                   <Stack direction="row" spacing={0.5} sx={{ position: "absolute", top: 8, left: 8 }}>
                     {!item.isActive && <Chip size="small" label="Hidden" sx={{ bgcolor: "background.paper" }} />}
+                    {item.isActive && item.consentStatus === "pending" && <Chip size="small" color="warning" label="Awaiting consent" />}
+                    {item.isActive && item.consentStatus === "withdrawn" && <Chip size="small" color="error" label="Consent withdrawn" />}
+                    {item.consentStatus === "signed" && <Chip size="small" color="success" label="Consent signed" />}
                     {Boolean(item.gallery?.length) && <Chip size="small" label={`+${item.gallery!.length} photos`} sx={{ bgcolor: "background.paper" }} />}
                   </Stack>
                 </Box>
@@ -204,9 +209,12 @@ export default function BusinessesPage() {
                   </Stack>
                 </CardContent>
                 </CardActionArea>
-                <CardActions>
+                <CardActions sx={{ flexWrap: "wrap", gap: 0.5, "& > :not(style) ~ :not(style)": { ml: 0 }, "& .MuiButton-root": { whiteSpace: "nowrap" } }}>
                   <Button size="small" onClick={() => setPreview(item)}>View in app</Button>
                   <Button size="small" onClick={() => setDraft(businessDraftFrom(item))}>Edit</Button>
+                  <Button size="small" color={item.consentStatus === "signed" ? "inherit" : "warning"} onClick={() => setConsentFor({ business: item, justCreated: false })}>
+                    {item.consentStatus === "signed" ? "Consent" : "Get consent"}
+                  </Button>
                   {item.isActive && <Button size="small" color="error" onClick={() => void hide(item)}>Hide</Button>}
                 </CardActions>
               </Card>
@@ -231,12 +239,23 @@ export default function BusinessesPage() {
         onEdit={(item) => { setPreview(null); setDraft(businessDraftFrom(item)); }}
       />
 
+      <BusinessConsentDialog
+        business={consentFor?.business ?? null}
+        justCreated={consentFor?.justCreated}
+        onClose={() => setConsentFor(null)}
+        onChanged={(text) => { setConsentFor(null); setMessage(text); void load(); }}
+      />
+
       <BusinessEditor
         draft={draft}
         categories={categories}
         mosques={mosques}
         onChange={setDraft}
-        onSaved={(text) => { setMessage(text); void load(); }}
+        onSaved={(text, created) => {
+          setMessage(created ? `${text} It stays hidden from the app until the owner signs consent.` : text);
+          if (created) setConsentFor({ business: created, justCreated: true });
+          void load();
+        }}
         onCategoryCreated={(category) => setCategories((current) => [...current, category])}
       />
     </>

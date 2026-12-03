@@ -7,6 +7,9 @@ import { Announcement } from "../models/Announcement.js";
 import { Event } from "../models/Event.js";
 import { EventAttendance } from "../models/EventAttendance.js";
 import { HalalPlace } from "../models/HalalPlace.js";
+import { BusinessConsent } from "../models/BusinessConsent.js";
+import { consentBusiness, consentRecordJson, consentSignSchema, signConsent } from "../services/businessConsent.js";
+import { CONSENT_LINK_DAYS, consentText, hashConsentToken, newConsentToken } from "../utils/consent.js";
 import { BusinessCategory } from "../models/BusinessCategory.js";
 import { legacyCategory, legacyHours, type CategoryLike, type OpeningHours } from "../utils/business.js";
 import { Mosque } from "../models/Mosque.js";
@@ -21,7 +24,7 @@ import { sendAnnouncementPush, sendNotificationPush } from "../services/push.js"
 import { removeExpiredAnnouncements } from "../services/announcementMaintenance.js";
 import { asyncHandler, HttpError } from "../utils/http.js";
 import { classIsOver, classMeetsOn, effectiveClassStatus, isClassDay, localParts, nextClassSession, reminderDue, upcomingClassDays, weekdays, type ScheduledAnnouncement } from "../utils/classSchedule.js";
-import { dateOnlySchema, hhmmSchema, langSchema, objectIdSchema, prayerTimesSchema } from "../utils/validation.js";
+import { dateOnlySchema, hhmmSchema, langSchema, normalizeLang, objectIdSchema, prayerTimesSchema } from "../utils/validation.js";
 import { toJson, toJsonList } from "../utils/serialize.js";
 import { htmlText } from "../utils/announcementFeed.js";
 import { mosqueChecklist, todaysPrayers, type OverviewInput } from "../utils/mosqueOverview.js";
@@ -1399,7 +1402,8 @@ adminRouter.get("/halal-places", requirePermission("businesses"), asyncHandler(a
 }));
 
 adminRouter.post("/halal-places", requirePermission("businesses"), asyncHandler(async (req: AdminRequest, res) => {
-  res.status(201).json(toJson(await HalalPlace.create(await businessBody(req))));
+  // New businesses stay out of the app until the owner signs consent.
+  res.status(201).json(toJson(await HalalPlace.create({ ...await businessBody(req), consentStatus: "pending" })));
 }));
 
 adminRouter.get("/halal-places/:id", requirePermission("businesses"), asyncHandler(async (req: AdminRequest, res) => {
@@ -1422,6 +1426,67 @@ adminRouter.delete("/halal-places/:id", requirePermission("businesses"), asyncHa
   const item = await HalalPlace.findOneAndUpdate({ _id: id, ...businessScope(req) }, { isActive: false }, { new: true });
   if (!item) throw new HttpError(404, "Business not found");
   res.json(toJson(item));
+}));
+
+// Owner consent: sign in person here, or create a private link the owner signs at /sign/:token.
+
+async function scopedBusiness(req: AdminRequest) {
+  const { id } = idParams.parse(req.params);
+  const place = await HalalPlace.findOne({ _id: id, ...businessScope(req) });
+  if (!place) throw new HttpError(404, "Business not found");
+  return place;
+}
+
+adminRouter.get("/halal-places/:id/consent", requirePermission("businesses"), asyncHandler(async (req: AdminRequest, res) => {
+  const place = await scopedBusiness(req);
+  const { lang } = z.object({ lang: langSchema.optional() }).parse(req.query);
+  const [record, link] = await Promise.all([
+    BusinessConsent.findOne({ businessId: place._id, status: { $in: ["signed", "withdrawn"] } }).sort({ signedAt: -1 }),
+    BusinessConsent.findOne({ businessId: place._id, status: "pending", expiresAt: { $gt: new Date() } }).sort({ createdAt: -1 })
+  ]);
+  res.json({
+    status: place.consentStatus ?? null,
+    record: record ? consentRecordJson(record, true) : null,
+    openLink: link ? { createdAt: link.createdAt, expiresAt: link.expiresAt } : null,
+    text: consentText(consentBusiness(place), normalizeLang(lang))
+  });
+}));
+
+adminRouter.post("/halal-places/:id/consent/link", requirePermission("businesses"), asyncHandler(async (req: AdminRequest, res) => {
+  const place = await scopedBusiness(req);
+  if (!place.isActive) throw new HttpError(400, "Show this business again before asking for consent.");
+  // A new link replaces any earlier one.
+  await BusinessConsent.updateMany(
+    { businessId: place._id, status: "pending" },
+    { $set: { status: "cancelled" }, $unset: { tokenHash: 1, expiresAt: 1 } }
+  );
+  const token = newConsentToken();
+  const expiresAt = new Date(Date.now() + CONSENT_LINK_DAYS * 24 * 60 * 60 * 1000);
+  await BusinessConsent.create({ businessId: place._id, status: "pending", method: "link", tokenHash: hashConsentToken(token), expiresAt, createdBy: req.admin?.id });
+  res.status(201).json({ token, expiresAt });
+}));
+
+adminRouter.post("/halal-places/:id/consent/sign", requirePermission("businesses"), asyncHandler(async (req: AdminRequest, res) => {
+  const place = await scopedBusiness(req);
+  const body = consentSignSchema.parse(req.body);
+  const record = await signConsent({ place, body, method: "in_person", ip: req.ip, userAgent: req.get("user-agent"), adminId: req.admin?.id });
+  res.status(201).json(consentRecordJson(record!, false));
+}));
+
+adminRouter.post("/halal-places/:id/consent/withdraw", requirePermission("businesses"), asyncHandler(async (req: AdminRequest, res) => {
+  const place = await scopedBusiness(req);
+  const record = await BusinessConsent.findOneAndUpdate(
+    { businessId: place._id, status: "signed" },
+    { $set: { status: "withdrawn", withdrawnAt: new Date(), withdrawnBy: req.admin?.id } },
+    { sort: { signedAt: -1 }, new: true }
+  );
+  if (!record) throw new HttpError(400, "This business has no signed consent to withdraw.");
+  await BusinessConsent.updateMany(
+    { businessId: place._id, status: "pending" },
+    { $set: { status: "cancelled" }, $unset: { tokenHash: 1, expiresAt: 1 } }
+  );
+  await HalalPlace.updateOne({ _id: place._id }, { $set: { consentStatus: "withdrawn" } });
+  res.json({ status: "withdrawn" });
 }));
 
 // --- Announcements ------------------------------------------------------------

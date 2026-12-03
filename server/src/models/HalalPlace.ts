@@ -1,6 +1,7 @@
 import mongoose, { Schema } from "mongoose";
 import type { LocalizedString } from "./Announcement.js";
 import { weekdays } from "../utils/classSchedule.js";
+import type { ConsentStatus } from "../utils/consent.js";
 import { legacyPlaceTypes, type LegacyPlaceType, type OpeningHours } from "../utils/business.js";
 
 /**
@@ -42,6 +43,12 @@ export interface HalalPlaceDocument {
   city: string;
   /** Mosque whose manager added the business; managers only see their mosque's businesses. */
   ownerMosqueId?: mongoose.Types.ObjectId;
+  /**
+   * Owner consent. Only businesses created after consent was introduced have it: "pending"
+   * and "withdrawn" keep them out of the app; a missing status (older data) stays visible.
+   * No schema default on purpose, so CSV imports and seeds are not hidden.
+   */
+  consentStatus?: ConsentStatus;
   isActive: boolean;
   sortOrder?: number;
   createdAt: Date;
@@ -83,6 +90,7 @@ const halalPlaceSchema = new Schema<HalalPlaceDocument>(
     country: { type: String, required: true, trim: true, default: "Lithuania", index: true },
     city: { type: String, required: true, trim: true, index: true },
     ownerMosqueId: { type: Schema.Types.ObjectId, ref: "Mosque", index: true },
+    consentStatus: { type: String, enum: ["pending", "signed", "withdrawn"], index: true },
     isActive: { type: Boolean, default: true, index: true },
     sortOrder: { type: Number, default: 0 }
   },

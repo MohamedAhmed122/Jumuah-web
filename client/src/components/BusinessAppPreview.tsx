@@ -203,6 +203,11 @@ export default function BusinessAppPreview({ business, categories, onClose, onEd
           </ToggleButtonGroup>
         </Stack>
         {!item.isActive && <Alert severity="warning" sx={{ mb: 1.5, maxWidth: 390, mx: "auto" }}>This business is hidden, so it is not shown in the app right now.</Alert>}
+        {item.isActive && (item.consentStatus === "pending" || item.consentStatus === "withdrawn") && (
+          <Alert severity="warning" sx={{ mb: 1.5, maxWidth: 390, mx: "auto" }}>
+            Not shown in the app yet: the owner {item.consentStatus === "withdrawn" ? "withdrew consent" : "hasn't signed consent"}.
+          </Alert>
+        )}
 
         {/* Phone frame */}
         <Box sx={{ width: { xs: "100%", sm: 390 }, mx: "auto", borderRadius: { xs: "24px", sm: "44px" }, border: "10px solid #111", bgcolor: "#111", boxShadow: 6, overflow: "hidden" }}>

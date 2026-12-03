@@ -6,6 +6,7 @@ import AppLayout from "./components/AppLayout";
 import { AuthProvider, hasAccess, useAuth } from "./auth";
 import { pageAccess } from "./navigation";
 import CalendarPage from "./pages/CalendarPage";
+import ConsentSignPage from "./pages/ConsentSignPage";
 import LoginPage from "./pages/LoginPage";
 import DashboardPage from "./pages/DashboardPage";
 import ResourcePage from "./pages/ResourcePage";
@@ -51,6 +52,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          {/* Public: business owners sign listing consent from a private link, without logging in. */}
+          <Route path="/sign/:token" element={<ConsentSignPage />} />
           <Route
             path="/"
             element={

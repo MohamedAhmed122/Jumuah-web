@@ -880,3 +880,16 @@ The admin Mosques flow was rebuilt, and mosques gained optional profile details 
 - **Tags** are the existing `foodCategories` array (e.g. `["Pizza", "Kebab"]`); the admin panel now calls them "Tags" instead of "Cuisines".
 - They can now be set on **Fast food** businesses as well as Restaurants. Average meal cost is still Restaurant-only.
 - **Public API:** no shape changes. `foodCategories` is returned on Fast food places too, `GET /api/locations/halal?foodCategory=Pizza` matches them, and `GET /api/locations/halal/categories` now lists tags from Restaurant and Fast food places.
+
+# 11. Owner consent for business listings
+
+Businesses added from now on stay out of the app until their owner signs a listing consent.
+
+- **Who is affected:** only businesses created in the admin panel after this change (`consentStatus: "pending"`). Businesses that already existed, CSV imports and seeds have no status and stay visible as before. This replaces "A manager's business goes live immediately" from section 8.
+- **Signing:** in person (the owner signs on the admin's phone or tablet) or through a private link the admin sends by WhatsApp or email. The owner reads the text in English, Russian or Lithuanian, enters their first name and surname (and, optionally, a phone number), ticks "I agree" and signs with a finger or mouse.
+- **What is stored:** a `BusinessConsent` record with the signer's name, optional phone number, the signature (PNG, kept in the database, never in `/uploads`), the exact text shown and its version, the language, the business details covered (including any discount and promo code), the date, the method, IP and browser. Withdrawn consents are kept as records.
+- **Public app API:** no new fields. `GET /api/locations/halal`, `GET /api/locations/business-categories` (counts) and `GET /api/locations/halal/categories` (tags) leave out businesses whose consent is pending or withdrawn. `consentStatus` is never returned.
+- **New public endpoints (signing page, not for the app):** `GET /api/consent/:token?lang=` returns the business name, address, photo and consent text; `POST /api/consent/:token` with `{ firstName, lastName, phone?, signature, lang, agree: true, shown }` signs. `shown` is the text the signer read (`{ version, paragraphs, agree }`); if the business changed meanwhile it returns `409 CONSENT_TEXT_CHANGED` and the page reloads the text. Links are single-use, expire after 30 days, are stored only as a hash, and a new link cancels the previous one.
+- **Admin endpoints** (Businesses permission, own mosque only): `GET /api/admin/halal-places/:id/consent`, `POST .../consent/link`, `POST .../consent/sign`, `POST .../consent/withdraw`. Withdrawing hides the business again.
+- **Admin panel:** after "Add business" the consent dialog opens ("Sign here" / "Send a link"). Cards show "Awaiting consent", "Consent signed" or "Consent withdrawn", and every card has a Consent button, including older businesses. The signing page is `/sign/:token` and needs no login.
+- **Wording:** the consent text is in `server/src/utils/consent.ts` (bump `CONSENT_VERSION` when it changes). It is a template and should be checked by a lawyer.

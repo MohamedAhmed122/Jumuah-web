@@ -8,6 +8,9 @@ import { effectiveClassStatus, localParts, nextClassSession, type ScheduledAnnou
 import { Event } from "../models/Event.js";
 import { EventAttendance } from "../models/EventAttendance.js";
 import { HalalPlace } from "../models/HalalPlace.js";
+import { BusinessConsent } from "../models/BusinessConsent.js";
+import { consentBusiness, consentSignSchema, signConsent } from "../services/businessConsent.js";
+import { consentText, consentVisibleCondition, hashConsentToken } from "../utils/consent.js";
 import { BusinessCategory } from "../models/BusinessCategory.js";
 import { Mosque } from "../models/Mosque.js";
 import { MosquePrayerTime } from "../models/MosquePrayerTime.js";
@@ -99,7 +102,7 @@ function serializeHalalPlace(doc: unknown, lang: Lang, categories: PublicCategor
   const item = toJson(doc) as Record<string, unknown>;
   const ids = ((item.categoryIds as unknown[] | undefined) ?? []).map(String);
   const own = categories.filter((category) => ids.includes(category.id));
-  const { ownerMosqueId: _owner, ...rest } = item;
+  const { ownerMosqueId: _owner, consentStatus: _consent, ...rest } = item;
   return {
     ...rest,
     categoryIds: own.map((category) => category.id),
@@ -208,7 +211,7 @@ publicRouter.get("/locations/halal", asyncHandler(async (req, res) => {
     categoryId: objectIdSchema.optional()
   }).parse(req.query);
   const categories = await activeBusinessCategories();
-  const conditions: Record<string, unknown>[] = [{ isActive: true }];
+  const conditions: Record<string, unknown>[] = [{ isActive: true }, consentVisibleCondition()];
   const inSection = (section: "food" | "other") => ({
     categoryIds: { $in: categories.filter((category) => category.section === section).map((category) => new mongoose.Types.ObjectId(category.id)) }
   });
@@ -232,7 +235,7 @@ publicRouter.get("/locations/business-categories", asyncHandler(async (req, res)
   const lang = normalizeLang(query.lang);
   const categories = (await activeBusinessCategories()).filter((category) => !query.section || category.section === query.section);
   const counts = await HalalPlace.aggregate<{ _id: mongoose.Types.ObjectId; count: number }>([
-    { $match: { isActive: true } },
+    { $match: { isActive: true, ...consentVisibleCondition() } },
     { $unwind: "$categoryIds" },
     { $group: { _id: "$categoryIds", count: { $sum: 1 } } }
   ]);
@@ -248,9 +251,45 @@ publicRouter.get("/locations/business-categories", asyncHandler(async (req, res)
 publicRouter.get("/locations/halal/categories", asyncHandler(async (_req, res) => {
   const categories = await HalalPlace.distinct("foodCategories", {
     isActive: true,
-    category: { $in: ["restaurant", "fast_food"] }
+    category: { $in: ["restaurant", "fast_food"] },
+    ...consentVisibleCondition()
   });
   res.json(categories.filter(Boolean).sort((a, b) => a.localeCompare(b)));
+}));
+
+// --- Business owner consent (signing link) -------------------------------------
+// The admin panel creates a private link; the owner opens it at /sign/:token and signs.
+
+const consentTokenParams = z.object({ token: z.string().min(20).max(100) });
+
+async function openConsentLink(token: string) {
+  const link = await BusinessConsent.findOne({ tokenHash: hashConsentToken(token), status: "pending" });
+  if (!link) throw new HttpError(404, "This link is not valid any more. It may have been used already.", "CONSENT_LINK_INVALID");
+  if (!link.expiresAt || link.expiresAt < new Date()) throw new HttpError(410, "This link has expired. Ask for a new one.", "CONSENT_LINK_EXPIRED");
+  const place = await HalalPlace.findOne({ _id: link.businessId, isActive: true });
+  if (!place) throw new HttpError(404, "This business is no longer listed.", "CONSENT_LINK_INVALID");
+  return { link, place };
+}
+
+publicRouter.get("/consent/:token", asyncHandler(async (req, res) => {
+  const { token } = consentTokenParams.parse(req.params);
+  const { lang } = z.object({ lang: langSchema.optional() }).parse(req.query);
+  const { link, place } = await openConsentLink(token);
+  const business = consentBusiness(place);
+  res.json({
+    business: { ...business, image: place.image },
+    text: consentText(business, normalizeLang(lang)),
+    expiresAt: link.expiresAt
+  });
+}));
+
+publicRouter.post("/consent/:token", asyncHandler(async (req, res) => {
+  const { token } = consentTokenParams.parse(req.params);
+  const body = consentSignSchema.parse(req.body);
+  const { link, place } = await openConsentLink(token);
+  const record = await signConsent({ place, body, method: "link", link, ip: req.ip, userAgent: req.get("user-agent") });
+  if (!record) throw new HttpError(409, "This link has just been used.", "CONSENT_LINK_INVALID");
+  res.json({ signed: true, businessName: place.name, signedAt: record.signedAt });
 }));
 
 publicRouter.get("/community/announcements", asyncHandler(async (req, res) => {

@@ -4,6 +4,11 @@ export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL ?? ""
 });
 
+/** For public pages (e.g. owner consent signing): no admin token, no sign-out on errors. */
+export const publicApi = axios.create({
+  baseURL: import.meta.env.VITE_API_URL ?? ""
+});
+
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("adminToken");
   if (token) config.headers.Authorization = `Bearer ${token}`;

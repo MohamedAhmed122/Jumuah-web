@@ -81,6 +81,8 @@ export type Business = {
   country: string;
   city: string;
   ownerMosqueId?: string;
+  /** Missing on businesses added before consent was required (they are shown in the app). */
+  consentStatus?: "pending" | "signed" | "withdrawn";
   isActive: boolean;
   sortOrder?: number;
 };
@@ -256,7 +258,8 @@ type Props = {
   categories: BusinessCategory[];
   mosques: Array<{ id: string; name: string }>;
   onChange: Dispatch<SetStateAction<Draft | null>>;
-  onSaved: (message: string) => void;
+  /** `created` is the new business when one was just added. */
+  onSaved: (message: string, created?: Business) => void;
   /** Called after an admin creates a category from inside the editor. */
   onCategoryCreated?: (category: BusinessCategory) => void;
 };
@@ -356,11 +359,12 @@ export default function BusinessEditor({ draft, categories, mosques, onChange, o
     setError("");
     try {
       const payload = toPayload(current);
+      let created: Business | undefined;
       if (current.id) await api.put(`/api/admin/halal-places/${current.id}`, payload);
-      else await api.post("/api/admin/halal-places", payload);
+      else created = (await api.post<Business>("/api/admin/halal-places", payload)).data;
       setActiveLang("en");
       onChange(null);
-      onSaved(current.id ? `"${current.name}" updated.` : `"${current.name}" added.`);
+      onSaved(current.id ? `"${current.name}" updated.` : `"${current.name}" added.`, created);
     } catch (requestError: any) {
       const data = requestError.response?.data;
       const issue = data?.issues?.fieldErrors ? Object.values(data.issues.fieldErrors as Record<string, string[]>).flat()[0] : "";
